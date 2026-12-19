@@ -126,6 +126,42 @@
       .then(function () { S.done = true; }, function (e) { S.error = String(e && e.message || e); S.done = true; });
   };
 
+  // A program is code the agent wrote. It gets run, send, exchange and sleep, which all go through the host,
+  // and nothing else. The host function is taken out of reach before the program's code runs.
+  globalThis.__program = function (code) {
+    S.error = null; S.failed = false; S.done = false; S.out = null; pending = [];
+    var call = globalThis.__host;
+    delete globalThis.__host;
+    function host(name) {
+      return function () {
+        var reply = JSON.parse(call(name, JSON.stringify(Array.prototype.slice.call(arguments))));
+        if (reply.error) throw new Error(reply.error);
+        return reply.value;
+      };
+    }
+    function view(x) {
+      try { x.body = JSON.parse(x.bodyText); } catch (e) { x.body = x.bodyText; }
+      delete x.bodyText;
+      return x;
+    }
+    var api = {
+      run: async function (path, variables) { return view(host('run')(String(path), variables || {})); },
+      send: async function (method, url, options) { return view(host('send')(String(method), String(url), options || {})); },
+      exchange: function (id) { return view(host('exchange')(String(id))); },
+      sleep: async function (ms) { host('sleep')(Number(ms) || 0); }
+    };
+    function timeout(fn, ms) { api.sleep(ms).then(fn); return 0; }
+    var fn;
+    try {
+      fn = new Function('run', 'send', 'exchange', 'sleep', 'expect', 'assert', 'console', 'setTimeout',
+        'return (async () => {' + code + '\n})()');
+    } catch (e) { S.error = 'syntax: ' + e.message; S.done = true; return; }
+    Promise.resolve()
+      .then(function () { return fn(api.run, api.send, api.exchange, api.sleep, expect, assert, con, timeout); })
+      .then(function (v) { S.out = v === undefined ? null : v; S.done = true; },
+        function (e) { S.error = String(e && e.message || e); S.failed = !!(e && e.name === 'AssertionError'); S.done = true; });
+  };
+
   // Right-hand side of an assertion, read the way Bruno reads it.
   function operand(raw) {
     var s = interpolate(String(raw)).trim();
@@ -172,7 +208,7 @@
     else if (typeof r.body !== 'string') r.body = JSON.stringify(r.body);
     return JSON.stringify({
       req: r, runtime: S.vars.runtime, env: S.vars.env,
-      results: S.results, logs: S.logs, error: S.error, done: S.done
+      results: S.results, logs: S.logs, error: S.error, failed: !!S.failed, done: S.done, out: S.out === undefined ? null : S.out
     });
   };
 })();

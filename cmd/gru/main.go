@@ -8,6 +8,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/arpitnath/gru/internal/model"
 )
@@ -25,6 +26,7 @@ Look (no network, nothing changed)
 Act
   gru run <request|folder>...  send in order. Later requests see earlier variables and cookies
   gru send <METHOD> <url>      send an ad hoc request
+  gru eval <file|->            run a program: JavaScript that calls requests and returns one value
 
   <request> is a path from the collection root, without extension: users/login
   <id> is an exchange id as printed, such as r7
@@ -38,6 +40,7 @@ Flags
   -d <text> | -d @file | -d -   body: inline, file or stdin (send). JSON bodies get the JSON content type
   --max <bytes>   body bytes to print (default 2000). One call never prints more than 8000 bytes
   -o json         machine-readable result, without bodies
+  --limit <time>  how long a program may run (default 30s)
   --insecure      do not verify TLS certificates
   --expand-runtime  fill {{references}} inside values set while running, as Bruno does. Off by default,
                   because such a value may be text that came from a response
@@ -50,6 +53,13 @@ Examples
   EOF
   gru body r7 -p 'items[2].email'
   gru log orders
+  gru eval - -e local <<'EOF'
+  const list = await run('orders/list', {status: 'shipped', page: 1});
+  return list.body.items.filter(o => o.total > 500).length;
+  EOF
+
+In a program: run(path, variables), send(method, url, {headers, body}), exchange(id), sleep(ms),
+expect and assert. Each returns {id, status, headers, body, ms, passed, checks}. Only the returned value is printed.
 
 Exit: 0 ok · 1 a check failed · 2 usage · 3 not found · 4 network · 5 refused or script error · 6 blocked
 `
@@ -68,10 +78,11 @@ type options struct {
 	checks    []model.Assertion
 	json      bool
 	expand    bool
+	limit     time.Duration
 }
 
 func parse(args []string) (options, error) {
-	o := options{dir: ".", max: 2000, variables: map[string]any{}}
+	o := options{dir: ".", max: 2000, variables: map[string]any{}, limit: 30 * time.Second}
 	for i := 0; i < len(args); i++ {
 		flag := args[i]
 		value := func() (string, error) {
@@ -125,6 +136,12 @@ func parse(args []string) (options, error) {
 					return o, model.Problemf(model.Usage, "-v needs name=value, got %q", v)
 				}
 				o.variables[name] = val
+			}
+		case "--limit":
+			if v, err = value(); err == nil {
+				if o.limit, err = time.ParseDuration(v); err != nil {
+					return o, model.Problemf(model.Usage, "--limit needs a duration such as 30s or 2m, got %q", v)
+				}
 			}
 		case "--max":
 			if v, err = value(); err == nil {

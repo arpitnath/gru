@@ -71,7 +71,9 @@ type Outcome struct {
 	Results []Result                   `json:"results"`
 	Logs    []string                   `json:"logs"`
 	Error   *string                    `json:"error"`
+	Failed  bool                       `json:"failed"`
 	Done    bool                       `json:"done"`
+	Out     json.RawMessage            `json:"out"`
 }
 
 type Engine struct{ vm *quickjs.VM }

@@ -24,7 +24,7 @@ type command func(o options, stdin io.Reader, v *view) error
 
 var commands = map[string]command{
 	"find": find, "explain": explain, "log": logRecent, "head": head, "body": body, "diff": diff,
-	"run": runRequests, "send": send,
+	"run": runRequests, "send": send, "eval": eval,
 }
 
 func exchangeID(arg string) (int, error) {
@@ -301,4 +301,19 @@ func diff(o options, _ io.Reader, v *view) error {
 	newBody, _ := j.Body(newer)
 	v.diff(oldEx, newEx, differences(oldBody, newBody))
 	return nil
+}
+
+func eval(o options, stdin io.Reader, v *view) error {
+	if len(o.args) != 1 {
+		return model.Problemf(model.Usage, "gru eval needs a file, or - to read the program from standard input")
+	}
+	code, err := bodyArgument(strings.Replace("@"+o.args[0], "@-", "-", 1), stdin)
+	if err != nil {
+		return err
+	}
+	r, _, err := newRunner(o, true)
+	if err != nil {
+		return err
+	}
+	return v.program(r.Program(string(code), o.limit))
 }

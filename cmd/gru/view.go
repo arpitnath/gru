@@ -293,3 +293,29 @@ func (v *view) diff(older, newer model.Exchange, lines []string) {
 		v.linef("… %d more differences; see both with: gru body r%d and gru body r%d", len(lines)-most, older.ID, newer.ID)
 	}
 }
+
+// program prints what a program returned, then the exchanges it made, so each can be looked at later.
+func (v *view) program(res runner.ProgramResult) error {
+	for _, l := range res.Logs {
+		fmt.Fprintln(v.err, "log:", l)
+	}
+	if res.Problem != nil {
+		v.line(res.Problem.Error())
+	} else {
+		last := 0
+		if len(res.Exchanges) > 0 {
+			last = res.Exchanges[len(res.Exchanges)-1]
+		}
+		v.body(res.Value, last, "")
+	}
+	switch n := len(res.Exchanges); {
+	case n == 1:
+		v.linef("calls: 1 (r%d)", res.Exchanges[0])
+	case n > 1:
+		v.linef("calls: %d (r%d to r%d)", n, res.Exchanges[0], res.Exchanges[n-1])
+	}
+	if res.Problem != nil {
+		return silent(res.Problem.Class)
+	}
+	return nil
+}

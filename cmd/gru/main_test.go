@@ -18,8 +18,13 @@ type cli struct {
 
 func (c cli) run(args ...string) (string, int) {
 	c.t.Helper()
+	return c.runWith("", args...)
+}
+
+func (c cli) runWith(stdin string, args ...string) (string, int) {
+	c.t.Helper()
 	var out, errOut bytes.Buffer
-	code := run(append(args, "-C", c.root), strings.NewReader(""), &out, &errOut)
+	code := run(append(args, "-C", c.root), strings.NewReader(stdin), &out, &errOut)
 	return out.String(), code
 }
 
@@ -132,5 +137,34 @@ func TestLargeBodyPrintsAsShapeWithinBudget(t *testing.T) {
 	out, _ := c.run("run", "users/list", "-e", "local")
 	if len(out) > 2500 || !strings.Contains(out, "items:[401×{id,email,roles:[…]}]") || !strings.Contains(out, "gru body r1") {
 		t.Fatalf("%d bytes of output: %q", len(out), out)
+	}
+}
+
+func TestEvalPrintsOnlyTheReturnedValue(t *testing.T) {
+	c, _ := newCollection(t, users(2))
+	out, code := c.runWith(`
+		const list = await run('users/list');
+		const one = await run('users/get');
+		return {emails: list.body.items.map(i => i.email), total: one.body.total};
+	`, "eval", "-", "-e", "local")
+	want := `{"emails":["a@x.io","b@x.io"],"total":2}` + "\ncalls: 2 (r1 to r2)\n"
+	if code != 0 || out != want {
+		t.Fatalf("exit %d, output %q, want %q", code, out, want)
+	}
+}
+
+func TestEvalFailedExpectationIsExitOne(t *testing.T) {
+	c, _ := newCollection(t, users(2))
+	out, code := c.runWith(`const r = await run('users/get'); expect(r.body.total).to.equal(9);`, "eval", "-", "-e", "local")
+	if code != 1 || !strings.Contains(out, "program failed: expected 2 to equal 9") || !strings.Contains(out, "calls: 1 (r1)") {
+		t.Fatalf("exit %d, output %q", code, out)
+	}
+}
+
+func TestEvalTimeLimitIsExitFive(t *testing.T) {
+	c, _ := newCollection(t, users(2))
+	out, code := c.runWith(`while (true) { await sleep(10); }`, "eval", "-", "-e", "local", "--limit", "200ms")
+	if code != 5 || !strings.Contains(out, "time limit of 200ms") {
+		t.Fatalf("exit %d, output %q", code, out)
 	}
 }
