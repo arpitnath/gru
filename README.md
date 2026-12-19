@@ -48,7 +48,6 @@ and most of the `bru.*` script API. Unsupported requests are refused, not sent d
 
 - `gru/` the source
 - `demo/` a sample collection
-- `agent-cli-architecture.md` the design notes
 
 ## License
 
