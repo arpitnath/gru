@@ -49,6 +49,7 @@ type Exchange struct {
 	Millis      int64     `json:"millis"`
 	Checks      []Check   `json:"checks,omitempty"`
 	Set         []string  `json:"variables_set,omitempty"`
+	Unresolved  []string  `json:"unresolved,omitempty"`
 	Problem     *Problem  `json:"problem,omitempty"`
 }
 

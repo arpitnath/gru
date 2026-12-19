@@ -7,6 +7,9 @@ type Scopes struct {
 	Folder      map[string]any `json:"folder"`
 	Request     map[string]any `json:"request"`
 	Runtime     map[string]any `json:"runtime"`
+
+	// Secret holds the names of variables marked secret in a collection file.
+	Secret map[string]bool `json:"-"`
 }
 
 // Plan is one request after merging: everything needed to run it.

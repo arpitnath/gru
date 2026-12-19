@@ -53,7 +53,7 @@ func newRunner(o options, needCollection bool) (*runner.Runner, *workspace.Works
 			return nil, nil, err
 		}
 	}
-	r, err := runner.New(ws, journal.Open(ws.Root), runner.Options{Environment: o.env, Variables: o.variables, Checks: o.checks, Insecure: o.insecure})
+	r, err := runner.New(ws, journal.Open(ws.Root), runner.Options{Environment: o.env, Variables: o.variables, Checks: o.checks, Insecure: o.insecure, ExpandRuntime: o.expand})
 	return r, ws, err
 }
 
@@ -97,11 +97,12 @@ func explain(o options, _ io.Reader, v *view) error {
 	if err != nil {
 		return err
 	}
-	sent, err := r.Explain(o.args[0])
+	sent, report, err := r.Explain(o.args[0])
 	if err != nil {
 		return err
 	}
 	v.sent(sent, true)
+	v.report(report)
 	return nil
 }
 

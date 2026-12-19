@@ -39,6 +39,8 @@ Flags
   --max <bytes>   body bytes to print (default 2000). One call never prints more than 8000 bytes
   -o json         machine-readable result, without bodies
   --insecure      do not verify TLS certificates
+  --expand-runtime  fill {{references}} inside values set while running, as Bruno does. Off by default,
+                  because such a value may be text that came from a response
   -C <dir>        collection folder (default: the nearest one at or above the current folder)
 
 Examples
@@ -65,6 +67,7 @@ type options struct {
 	insecure  bool
 	checks    []model.Assertion
 	json      bool
+	expand    bool
 }
 
 func parse(args []string) (options, error) {
@@ -86,6 +89,8 @@ func parse(args []string) (options, error) {
 			return o, nil
 		case "--insecure":
 			o.insecure = true
+		case "--expand-runtime":
+			o.expand = true
 		case "-e":
 			o.env, err = value()
 		case "-p":

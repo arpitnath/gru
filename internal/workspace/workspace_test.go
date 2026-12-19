@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -142,7 +143,7 @@ variables:
 	if got["typed_bool"].Value != true {
 		t.Errorf("typed_bool = %#v", got["typed_bool"].Value)
 	}
-	if obj, ok := got["typed_obj"].Value.(map[string]any); !ok || obj["k"] != "v" {
+	if obj, ok := got["typed_obj"].Value.(json.RawMessage); !ok || string(obj) != `{"k":"v"}` {
 		t.Errorf("typed_obj = %#v", got["typed_obj"].Value)
 	}
 	if !got["hidden"].Secret || !got["off"].Disabled {

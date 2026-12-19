@@ -33,6 +33,9 @@ type Item struct {
 	Tests      []string
 	Assertions []Assertion
 	TimeoutMS  int
+
+	// ScriptFlow is the collection's setting for the order of after-response scripts and tests.
+	ScriptFlow string
 }
 
 type Header struct {

@@ -10,6 +10,7 @@ import (
 
 	"github.com/arpitnath/gru/internal/journal"
 	"github.com/arpitnath/gru/internal/model"
+	"github.com/arpitnath/gru/internal/resolver"
 	"github.com/arpitnath/gru/internal/runner"
 )
 
@@ -164,8 +165,19 @@ func (v *view) result(res runner.Result, withPath, brief bool) {
 			v.line("  " + h.Name + ": " + h.Value)
 		}
 	}
+	v.report(res.Report)
 	if res.NotRecorded != nil {
 		v.linef("not recorded: %v", res.NotRecorded)
+	}
+}
+
+// report says what filling in the variables left as it was, so nothing about the request sent is hidden.
+func (v *view) report(r resolver.Report) {
+	if len(r.Unresolved) > 0 {
+		v.linef("unresolved, sent as written: %s", strings.Join(r.Unresolved, ", "))
+	}
+	if len(r.LeftAlone) > 0 {
+		v.linef("not expanded, set while running: %s (--expand-runtime fills them, as Bruno does)", strings.Join(r.LeftAlone, ", "))
 	}
 }
 

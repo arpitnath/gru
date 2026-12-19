@@ -65,13 +65,13 @@ type Result struct {
 
 // Outcome is everything a script changed or produced, read back from the engine as JSON.
 type Outcome struct {
-	Req     Request        `json:"req"`
-	Runtime map[string]any `json:"runtime"`
-	Env     map[string]any `json:"env"`
-	Results []Result       `json:"results"`
-	Logs    []string       `json:"logs"`
-	Error   *string        `json:"error"`
-	Done    bool           `json:"done"`
+	Req     Request                    `json:"req"`
+	Runtime map[string]json.RawMessage `json:"runtime"`
+	Env     map[string]json.RawMessage `json:"env"`
+	Results []Result                   `json:"results"`
+	Logs    []string                   `json:"logs"`
+	Error   *string                    `json:"error"`
+	Done    bool                       `json:"done"`
 }
 
 type Engine struct{ vm *quickjs.VM }

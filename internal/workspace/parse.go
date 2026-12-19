@@ -3,7 +3,6 @@ package workspace
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -65,6 +64,13 @@ type yamlFile struct {
 	Settings  struct {
 		Timeout int `yaml:"timeout"`
 	} `yaml:"settings"`
+	Extensions struct {
+		Bruno struct {
+			Scripts struct {
+				Flow string `yaml:"flow"`
+			} `yaml:"scripts"`
+		} `yaml:"bruno"`
+	} `yaml:"extensions"`
 }
 
 // value keeps a variable's type: a typed entry ({type, data}) or a non-text YAML scalar becomes a
@@ -77,11 +83,8 @@ func (v yamlVariable) value() any {
 		raw, typed = entry.Data, entry.Type != "string"
 	}
 	if typed {
-		d := json.NewDecoder(strings.NewReader(raw))
-		d.UseNumber()
-		var out any
-		if d.Decode(&out) == nil {
-			return out
+		if v, ok := model.Value([]byte(raw)); ok {
+			return v
 		}
 	}
 	return raw
@@ -103,6 +106,7 @@ func headers(in []yamlPair) []model.Header {
 	return out
 }
 
+// auth reads an auth block. A file with no auth block means no auth, as in Bruno: it does not inherit.
 func auth(n yaml.Node) model.Auth {
 	var a struct {
 		Type, Username, Password, Token, Key, Value, Placement string
@@ -112,8 +116,12 @@ func auth(n yaml.Node) model.Auth {
 		a.Type = n.Value
 	case yaml.MappingNode:
 		n.Decode(&a)
+		// Bruno inherits only for the plain form `auth: inherit`. Written as `auth: {type: inherit}` it reads as none.
+		if a.Type == "inherit" {
+			a.Type = "none"
+		}
 	default:
-		a.Type = "inherit"
+		a.Type = "none"
 	}
 	return model.Auth(a)
 }
@@ -147,6 +155,7 @@ func parse(raw []byte, kind model.Kind) (model.Item, error) {
 		Name: f.Info.Name, Type: f.Info.Type, Seq: f.Info.Seq,
 		Method: strings.ToUpper(f.HTTP.Method), URL: f.HTTP.URL,
 		Headers: headers(f.HTTP.Headers), TimeoutMS: f.Settings.Timeout,
+		ScriptFlow: f.Extensions.Bruno.Scripts.Flow,
 	}
 	if item.Name == "" {
 		item.Name = f.Name

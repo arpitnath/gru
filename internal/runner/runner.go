@@ -21,6 +21,8 @@ type Options struct {
 	Variables   map[string]any
 	Checks      []model.Assertion
 	Insecure    bool
+	// ExpandRuntime fills references inside values set while running, as Bruno does.
+	ExpandRuntime bool
 }
 
 type Runner struct {
@@ -32,6 +34,7 @@ type Runner struct {
 	envName     string
 	runtime     map[string]any
 	checks      []model.Assertion
+	filling     resolver.Options
 	boxStarts   int
 }
 
@@ -40,12 +43,14 @@ type Result struct {
 	Exchange    model.Exchange
 	Body        []byte
 	Logs        []string
+	Report      resolver.Report
 	SameAs      int
 	NotRecorded error
 }
 
 func New(ws *workspace.Workspace, j *journal.Journal, opt Options) (*Runner, error) {
-	r := &Runner{ws: ws, journal: j, client: transport.New(), envName: opt.Environment, runtime: map[string]any{}, checks: opt.Checks}
+	r := &Runner{ws: ws, journal: j, client: transport.New(), envName: opt.Environment, runtime: map[string]any{}, checks: opt.Checks,
+		filling: resolver.Options{ExpandRuntime: opt.ExpandRuntime}}
 	maps.Copy(r.runtime, opt.Variables)
 	if opt.Insecure {
 		r.client.Insecure()
@@ -67,6 +72,7 @@ type work struct {
 	request model.Item
 	folders []model.Item
 	plan    model.Plan
+	hidden  model.Plan
 	engine  *box.Engine
 	dry     bool
 	result  Result
@@ -92,18 +98,18 @@ func (r *Runner) Send(request model.Item) Result {
 }
 
 // Explain builds the request exactly as Run would send it, and sends nothing. Scripts do not run.
-func (r *Runner) Explain(path string) (model.Sent, error) {
+func (r *Runner) Explain(path string) (model.Sent, resolver.Report, error) {
 	request, folders, err := r.ws.Request(path)
 	if err != nil {
-		return model.Sent{}, err
+		return model.Sent{}, resolver.Report{}, err
 	}
 	w := &work{request: request, folders: folders, dry: true}
 	for _, s := range life {
 		if p := s(r, w); p != nil {
-			return model.Sent{}, p
+			return model.Sent{}, w.result.Report, p
 		}
 	}
-	return w.result.Exchange.Sent, nil
+	return w.result.Exchange.Sent, w.result.Report, nil
 }
 
 func (r *Runner) execute(w *work) Result {
@@ -186,9 +192,9 @@ func (r *Runner) absorb(w *work, out box.Outcome) {
 	}
 	if out.Runtime != nil {
 		clear(r.runtime)
-		maps.Copy(r.runtime, out.Runtime)
+		maps.Copy(r.runtime, model.Values(out.Runtime))
 	}
-	maps.Copy(w.plan.Scopes.Environment, out.Env)
+	maps.Copy(w.plan.Scopes.Environment, model.Values(out.Env))
 }
 
 func (r *Runner) scripts(w *work, phase string, codes []string) (box.Outcome, *model.Problem) {
@@ -221,19 +227,26 @@ func beforeScripts(r *Runner, w *work) *model.Problem {
 }
 
 func resolve(r *Runner, w *work) *model.Problem {
-	resolver.Fill(&w.plan)
-	return nil
+	var problem *model.Problem
+	w.hidden, w.result.Report, problem = resolver.Fill(&w.plan, r.filling)
+	w.result.Exchange.Unresolved = w.result.Report.Unresolved
+	if problem != nil {
+		problem.Message = w.plan.Path + ": " + problem.Message
+	}
+	return problem
 }
 
 func send(r *Runner, w *work) *model.Problem {
 	ctx, cancel := context.WithTimeout(context.Background(), transport.Timeout(w.plan))
 	defer cancel()
-	req, text, problem := transport.Build(ctx, w.plan)
+	req, _, problem := transport.Build(ctx, w.plan)
 	if problem != nil {
 		return problem
 	}
 	ex := &w.result.Exchange
-	ex.Sent = transport.Describe(req, text, w.plan)
+	if shown, shownText, problem := transport.Build(ctx, w.hidden); problem == nil {
+		ex.Sent = transport.Describe(shown, shownText, w.hidden)
+	}
 	if w.dry {
 		return nil
 	}
