@@ -1,0 +1,6 @@
+{
+  "id": "h4-top-order",
+  "tests": "finding data",
+  "prompt": "On the local environment, look at all orders placed by customer cus_17. Which of them has the highest total? Answer with the order id.",
+  "answer": "ord_216"
+}

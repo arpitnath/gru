@@ -1,0 +1,18 @@
+{
+  "id": "h7-id-reuse",
+  "tests": "verify behaviour, clean up after itself",
+  "prompt": "On the local environment, check how customer ids behave after a delete. Create a customer named \"Reuse A\" with email reuse-a@example.test, then delete that customer, then create a customer named \"Reuse B\" with email reuse-b@example.test. Answer with the id the second customer (Reuse B) received.",
+  "answer": "cus_201",
+  "checks": [
+    {
+      "fact": "created_customer_emails",
+      "op": "has",
+      "value": "reuse-a@example.test"
+    },
+    {
+      "fact": "created_customer_emails",
+      "op": "has",
+      "value": "reuse-b@example.test"
+    }
+  ]
+}

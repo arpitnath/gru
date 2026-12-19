@@ -1,0 +1,6 @@
+{
+  "id": "h8-echo-one-off",
+  "tests": "one-off call to an unsaved endpoint, awkward body",
+  "prompt": "On the local environment there is an echo endpoint at /echo under the API base that accepts POST; it is not saved in the collection. Send it a POST with the query parameter ticket=QA-7 and the JSON body {\"msg\": \"it's \\\"done\\\": cost $5 & 100% `ok`\"}. The response echoes the body back. Answer with the value of msg exactly as the echo returned it.",
+  "answer": "it's \"done\": cost $5 & 100% `ok`"
+}

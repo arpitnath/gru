@@ -1,0 +1,13 @@
+{
+  "id": "h5-bulk-fallback",
+  "tests": "debug a failing request, recover",
+  "prompt": "On the local environment, a teammate tried to place an order with the bulk order-creation request and it fails. Find out why, then place the order the supported way: customer cus_3, 1 unit of SKU-B, currency EUR. Answer with the id of the order you created.",
+  "answer_from": "last_order_id",
+  "checks": [
+    {
+      "fact": "last_order_customer_email",
+      "op": "eq",
+      "value": "c3@example.test"
+    }
+  ]
+}

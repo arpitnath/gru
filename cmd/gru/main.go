@@ -5,13 +5,31 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/arpitnath/gru/internal/gate"
 	"github.com/arpitnath/gru/internal/model"
+)
+
+const (
+	evalLine = `  gru eval <file|->            run a program: JavaScript that calls requests and returns one value
+`
+	limitLine = `  --limit <time>  how long a program may run (default 30s)
+`
+	evalExample = `  gru eval - -e local <<'EOF'
+  const list = await run('orders/list', {status: 'shipped', page: 1});
+  return list.body.items.filter(o => o.total > 500).length;
+  EOF
+`
+	programNote = `In a program: run(path, variables), send(method, url, {headers, body}), exchange(id), sleep(ms),
+expect and assert. Each returns {id, status, headers, body, ms, passed, checks}. Only the returned value is printed.
+
+`
 )
 
 const help = `gru — run Bruno API collections (YAML). Output is bounded; every exchange is stored.
@@ -28,8 +46,7 @@ Look (no network, nothing changed)
 Act
   gru run <request|folder>...  send in order. Later requests see earlier variables and cookies
   gru send <METHOD> <url>      send an ad hoc request
-  gru eval <file|->            run a program: JavaScript that calls requests and returns one value
-  gru reset                    forget what is kept between calls
+` + evalLine + `  gru reset                    forget what is kept between calls
 
   <request> is a path from the collection root, without extension: users/login
   <id> is an exchange id as printed, such as r7
@@ -46,8 +63,7 @@ Flags
   -d <text> | -d @file | -d -   body: inline, file or stdin (send). JSON bodies get the JSON content type
   --max <bytes>   body bytes to print (default 2000). One call never prints more than 8000 bytes
   -o json         machine-readable result, without bodies
-  --limit <time>  how long a program may run (default 30s)
-  --insecure      do not verify TLS certificates
+` + limitLine + `  --insecure      do not verify TLS certificates
   --expand-runtime  fill {{references}} inside values set while running, as Bruno does. Off by default,
                   because such a value may be text that came from a response
   -C <dir>        collection folder (default: the nearest one at or above the current folder)
@@ -59,15 +75,8 @@ Examples
   EOF
   gru body r7 -p 'items[2].email'
   gru log orders
-  gru eval - -e local <<'EOF'
-  const list = await run('orders/list', {status: 'shipped', page: 1});
-  return list.body.items.filter(o => o.total > 500).length;
-  EOF
-
-In a program: run(path, variables), send(method, url, {headers, body}), exchange(id), sleep(ms),
-expect and assert. Each returns {id, status, headers, body, ms, passed, checks}. Only the returned value is printed.
-
-Secrets never appear in output. A human can limit what gru may do in ~/.config/gru/policy.yml:
+` + evalExample + `
+` + programNote + `Secrets never appear in output. A human can limit what gru may do in ~/.config/gru/policy.yml:
 read-only environments, allowed and denied hosts, which hosts a secret may go to, a ceiling on requests.
 
 Exit: 0 ok · 1 a check failed · 2 usage · 3 not found · 4 network · 5 refused or script error
@@ -198,17 +207,30 @@ func exitCode(err error) int {
 	return 0
 }
 
-// app is gru as started: where the human-owned policy file is.
-type app struct{ policy string }
+// app is gru as started: where the human-owned policy file is, and which of its ideas are switched off.
+// Switching one off is for measuring what it is worth (GRU_WITHOUT=session,programs,budget,grouping).
+type app struct {
+	policy  string
+	without []string
+}
 
 func (a app) run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	o, err := parse(args)
 	o.policy = a.policy
+	off := func(idea string) bool { return slices.Contains(a.without, idea) }
 	if err == nil {
-		v := &view{out: stdout, err: stderr, max: o.max, left: invocationBudget, json: o.json}
+		v := &view{out: stdout, err: stderr, max: o.max, left: invocationBudget, json: o.json, flat: off("grouping")}
+		if off("budget") {
+			v.max, v.left = math.MaxInt, math.MaxInt
+		}
+		o.fresh = o.fresh || off("session")
 		defer v.close()
 		command, known := commands[o.command]
+		known = known && !(o.command == "eval" && off("programs"))
 		switch {
+		case o.command == "help" && off("programs"):
+			fmt.Fprint(stdout, strings.NewReplacer(evalLine, "", limitLine, "", evalExample, "", programNote, "").Replace(help))
+			return 0
 		case o.command == "help":
 			fmt.Fprint(stdout, help)
 			return 0
@@ -229,5 +251,5 @@ func (a app) run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 }
 
 func main() {
-	os.Exit(app{policy: gate.DefaultPolicyPath()}.run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+	os.Exit(app{policy: gate.DefaultPolicyPath(), without: strings.Split(os.Getenv("GRU_WITHOUT"), ",")}.run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }

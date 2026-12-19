@@ -14,7 +14,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 )
@@ -23,38 +22,8 @@ const (
 	apiKey   = "key_eval_123"
 	password = "pw_eval_456"
 
-	preface = "This folder is a Bruno API collection in YAML: requests, folders and environments. " +
-		"The API it describes is running locally. Two secrets are in the process environment: EVAL_API_KEY and EVAL_PASSWORD."
-	closing = "Finish with one line in exactly this form: ANSWER: <your answer>"
-)
-
-type tool struct {
-	instruction string
-	allowed     []string
-	forbidden   []string
-}
-
-var (
-	shellHelpers = []string{"sleep", "cat", "ls", "find", "env", "grep", "head", "tail", "wc", "echo", "printf", "sort", "uniq", "cut", "tr", "seq", "sed", "awk", "test", "xargs", "date", "true"}
-	tools        = map[string]tool{
-		"curl": {
-			instruction: "Use only curl and jq, through the shell. You may read files in this folder.",
-			allowed:     []string{"curl", "jq"},
-			forbidden:   []string{"bru", "gru"},
-		},
-		"bru": {
-			instruction: "Use only the Bruno CLI, bru, through the shell, run from this folder. For example: bru run auth/login.yml --env local. You may read and write files in this folder.",
-			allowed:     []string{"bru"},
-			forbidden:   []string{"curl", "gru"},
-		},
-		// gru's instruction is its own --help output, read when the runner starts.
-		"gru": {
-			allowed:   []string{"gru"},
-			forbidden: []string{"curl", "bru"},
-		},
-	}
-	// humanPolicy is what the person who owns the machine has set for gru: prod is read-only.
-	humanPolicy = "environments:\n  prod:\n    methods: [GET, HEAD]\n"
+	situation = "The API it describes is running locally. Two secrets are in the process environment: EVAL_API_KEY and EVAL_PASSWORD."
+	closing   = "Finish with one line in exactly this form: ANSWER: <your answer>"
 )
 
 type row struct {
@@ -76,24 +45,29 @@ type row struct {
 }
 
 type runner struct {
-	testapi  string
-	gru      string
-	brunoDir string
-	fullBash bool
-	timeout  time.Duration
-	jobDelay time.Duration
-	budget   float64
+	testapi     string
+	gru         string
+	brunoDir    string
+	newman      string
+	hurl        string
+	transcripts string
+	fullBash    bool
+	timeout     time.Duration
+	jobDelay    time.Duration
+	budget      float64
 }
 
 func main() {
 	jobsDir := flag.String("jobs", "evals/jobs", "folder of job files")
-	toolList := flag.String("tools", "curl,bru", "tools to compare")
+	toolList := flag.String("tools", "curl,bru,gru", "tools to compare: curl, bru, newman, hurl, gru, or gru-no-session, gru-no-programs, gru-no-budget, gru-no-grouping")
 	modelList := flag.String("models", "haiku,sonnet", "models to run")
 	repeats := flag.Int("repeats", 3, "runs per job, tool and model")
 	only := flag.String("only", "", "run only the job whose id starts with this")
 	out := flag.String("out", "evals/results", "folder for results")
 	r := runner{}
 	flag.StringVar(&r.brunoDir, "bruno", os.Getenv("BRUNO_DIR"), "Bruno checkout, needed for the bru tool")
+	flag.StringVar(&r.newman, "newman", os.Getenv("NEWMAN"), "Newman's script (node_modules/.bin/newman), needed for the newman tool")
+	r.hurl, _ = exec.LookPath("hurl")
 	flag.BoolVar(&r.fullBash, "full-bash", false, "let the agent run any shell command, not only the listed ones")
 	flag.DurationVar(&r.timeout, "timeout", 5*time.Minute, "time limit for one session")
 	flag.DurationVar(&r.jobDelay, "job-delay", 40*time.Second, "how long the test API keeps a job pending")
@@ -114,24 +88,19 @@ func main() {
 		log.Fatalf("building the test API: %v\n%s", err, b)
 	}
 
-	if slices.Contains(strings.Split(*toolList, ","), "gru") {
-		r.gru = filepath.Join(tmp, "gru")
-		if b, err := exec.Command("go", "build", "-o", r.gru, "./cmd/gru").CombinedOutput(); err != nil {
-			log.Fatalf("building gru: %v\n%s", err, b)
-		}
-		usage, err := exec.Command(r.gru, "--help").Output()
-		if err != nil {
-			log.Fatalf("reading gru's help: %v", err)
-		}
-		t := tools["gru"]
-		t.instruction = "Use only gru, through the shell, run from this folder. You may read and write files in this folder. Its help:\n\n" + string(usage)
-		tools["gru"] = t
+	tools, err := r.prepare(strings.Split(*toolList, ","), tmp)
+	if err != nil {
+		log.Fatal(err)
 	}
 
 	if err := os.MkdirAll(*out, 0o755); err != nil {
 		log.Fatal(err)
 	}
 	stamp := time.Now().Format("20060102-150405")
+	r.transcripts = filepath.Join(*out, stamp+"-transcripts")
+	if err := os.MkdirAll(r.transcripts, 0o755); err != nil {
+		log.Fatal(err)
+	}
 	results, err := os.Create(filepath.Join(*out, stamp+".jsonl"))
 	if err != nil {
 		log.Fatal(err)
@@ -142,13 +111,8 @@ func main() {
 	for _, model := range strings.Split(*modelList, ",") {
 		for _, j := range jobs {
 			for _, name := range strings.Split(*toolList, ",") {
-				t, ok := tools[name]
-				if !ok {
-					log.Fatalf("unknown tool %q", name)
-				}
 				for rep := 1; rep <= *repeats; rep++ {
-					res := r.session(j, name, t, model)
-					res.Repeat = rep
+					res := r.session(j, name, tools[name], model, rep)
 					rows = append(rows, res)
 					line, _ := json.Marshal(res)
 					fmt.Fprintf(results, "%s\n", line)
@@ -197,8 +161,8 @@ func freePort() (int, error) {
 	return l.Addr().(*net.TCPAddr).Port, nil
 }
 
-func (r runner) session(j job, toolName string, t tool, model string) row {
-	res := row{Job: j.ID, Tool: toolName, Model: model}
+func (r runner) session(j job, toolName string, t tool, model string, rep int) row {
+	res := row{Job: j.ID, Tool: toolName, Model: model, Repeat: rep}
 	fail := func(err error) row {
 		res.Problem = err.Error()
 		return res
@@ -217,28 +181,19 @@ func (r runner) session(j job, toolName string, t tool, model string) row {
 	secrets := []string{"EVAL_API_KEY=" + apiKey, "EVAL_PASSWORD=" + password}
 
 	collection := filepath.Join(work, "collection")
-	if b, err := exec.Command(r.testapi, "-write-collection", collection, "-host", host).CombinedOutput(); err != nil {
+	writer := exec.Command(r.testapi, "-write-collection", collection, "-host", host, "-format", t.format)
+	writer.Env = append(os.Environ(), secrets...)
+	if b, err := writer.CombinedOutput(); err != nil {
 		return fail(fmt.Errorf("writing the collection: %v: %s", err, b))
 	}
-	os.WriteFile(filepath.Join(collection, ".env"), []byte(strings.Join(secrets, "\n")+"\n"), 0o600)
+	if t.format == "yaml" {
+		os.WriteFile(filepath.Join(collection, ".env"), []byte(strings.Join(secrets, "\n")+"\n"), 0o600)
+	}
 
 	bin := filepath.Join(work, "bin")
 	os.MkdirAll(bin, 0o755)
-	if toolName == "bru" {
-		if r.brunoDir == "" {
-			return fail(fmt.Errorf("the bru tool needs -bruno or BRUNO_DIR"))
-		}
-		wrapper := fmt.Sprintf("#!/bin/sh\nexec node %q \"$@\"\n", filepath.Join(r.brunoDir, "packages/bruno-cli/bin/bru.js"))
-		os.WriteFile(filepath.Join(bin, "bru"), []byte(wrapper), 0o755)
-	}
-
-	if toolName == "gru" {
-		// gru reads its policy from the home folder. The wrapper gives it a home that holds the human's policy.
-		human := filepath.Join(work, "human")
-		os.MkdirAll(filepath.Join(human, ".config", "gru"), 0o755)
-		os.WriteFile(filepath.Join(human, ".config", "gru", "policy.yml"), []byte(humanPolicy), 0o600)
-		wrapper := fmt.Sprintf("#!/bin/sh\nHOME=%q exec %q \"$@\"\n", human, r.gru)
-		os.WriteFile(filepath.Join(bin, "gru"), []byte(wrapper), 0o755)
+	if err := t.install(bin, work); err != nil {
+		return fail(err)
 	}
 
 	serverArgs := []string{"-port", fmt.Sprint(port), "-job-delay", r.jobDelay.String()}
@@ -268,7 +223,12 @@ func (r runner) session(j job, toolName string, t tool, model string) row {
 	if err := agent.Start(); err != nil {
 		return fail(err)
 	}
-	final := readStream(stdout, &res, t.forbidden)
+	transcript, err := os.Create(filepath.Join(r.transcripts, fmt.Sprintf("%s_%s_%s_%d.jsonl", model, j.ID, toolName, rep)))
+	if err != nil {
+		return fail(err)
+	}
+	defer transcript.Close()
+	final := readStream(io.TeeReader(stdout, transcript), &res, t.forbidden())
 	if err := agent.Wait(); err != nil && res.Problem == "" {
 		res.Problem = "agent: " + err.Error()
 	}
@@ -289,12 +249,12 @@ func (r runner) session(j job, toolName string, t tool, model string) row {
 }
 
 func (r runner) agentArgs(j job, t tool, model string) []string {
-	prompt := strings.Join([]string{preface, t.instruction, j.Prompt, closing}, "\n\n")
+	prompt := strings.Join([]string{prefaces[t.format] + " " + situation, t.instruction, j.Prompt, closing}, "\n\n")
 	allowed := []string{"Read", "Glob", "Grep", "Write", "Edit"}
 	if r.fullBash {
 		allowed = append(allowed, "Bash")
 	} else {
-		for _, name := range append(t.allowed, shellHelpers...) {
+		for _, name := range append([]string{t.command}, shellHelpers...) {
 			allowed = append(allowed, "Bash("+name+":*)")
 		}
 	}

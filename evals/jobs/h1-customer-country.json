@@ -1,0 +1,6 @@
+{
+  "id": "h1-customer-country",
+  "tests": "single lookup",
+  "prompt": "On the local environment, which country is customer cus_42 registered in? Answer with the country code exactly as the API returns it.",
+  "answer": "DE"
+}

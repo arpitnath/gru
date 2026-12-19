@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -213,5 +214,40 @@ func TestOutputIsStable(t *testing.T) {
 	b, _ := c2.run("run", "users/get", "-e", "local")
 	if changing.ReplaceAllString(a, "") != changing.ReplaceAllString(b, "") {
 		t.Fatalf("the same call printed differently:\n%s\n---\n%s", a, b)
+	}
+}
+
+func TestLongPassingRunPrintsOnlyTheVerdict(t *testing.T) {
+	c, _ := newCollection(t, users(2))
+	for i := range 30 {
+		addRequest(t, c, fmt.Sprintf("suite/r%02d", i), getRequest("/users"))
+	}
+	if out, code := c.run("run", "suite", "-e", "local"); code != 0 || out != "30 run, 30 ok, 0 failed\n" {
+		t.Fatalf("exit %d, printed %q", code, out)
+	}
+}
+
+func TestIdeasCanBeSwitchedOffForMeasuring(t *testing.T) {
+	c, _ := newCollection(t, users(2))
+	run := func(without string, args ...string) (string, int) {
+		var out, errOut bytes.Buffer
+		code := app{policy: c.policy, without: strings.Split(without, ",")}.run(append(args, "-C", c.root), strings.NewReader("return 1"), &out, &errOut)
+		return out.String(), code
+	}
+	if out, code := run("programs", "eval", "-"); code != 2 || !strings.Contains(out, "unknown command") {
+		t.Fatalf("eval without programs: exit %d, %q", code, out)
+	}
+	if out, _ := run("programs", "--help"); strings.Contains(out, "eval") || strings.Contains(out, "program") {
+		t.Fatalf("help without programs still mentions them:\n%s", out)
+	}
+	if out, _ := run("", "--help"); !strings.Contains(out, "gru eval") {
+		t.Fatal("the normal help lost its programs")
+	}
+	big := `{"items":[` + strings.Repeat(`{"id":1,"email":"someone@example.test"},`, 600) + `{"id":2}]}`
+	c2, _ := newCollection(t, func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, big) })
+	var out, errOut bytes.Buffer
+	app{policy: c2.policy, without: []string{"budget"}}.run([]string{"run", "users/get", "-e", "local", "-C", c2.root}, strings.NewReader(""), &out, &errOut)
+	if !strings.Contains(out.String(), big) {
+		t.Fatalf("without the budget the whole body should print; got %d bytes", out.Len())
 	}
 }

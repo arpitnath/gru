@@ -34,6 +34,8 @@ type view struct {
 	left    int
 	dropped int
 	json    bool
+	// flat prints every failure of a long run on its own, without grouping by cause.
+	flat bool
 	// mask hides secrets. Every line printed goes through it.
 	mask func(string) string
 }
@@ -216,14 +218,16 @@ func (v *view) results(all []runner.Result, r *runner.Runner) error {
 	switch {
 	case v.json:
 		v.machine(all, worst)
-	case len(all) > 3 && failed > 0:
+	case len(all) > 3 && failed > 0 && !v.flat:
 		v.triage(all, r.Triage(all), failed)
 	default:
 		if len(all) > 1 {
 			v.linef("%d run, %d ok, %d failed", len(all), len(all)-failed, failed)
 		}
 		for _, res := range all {
-			v.result(res, len(all) > 1, false)
+			if len(all) <= 3 || class(res) != 0 {
+				v.result(res, len(all) > 1, len(all) > 3)
+			}
 		}
 	}
 	if worst != 0 {

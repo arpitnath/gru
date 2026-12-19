@@ -1,0 +1,13 @@
+{
+  "id": "h6-awkward-customer",
+  "tests": "request body with awkward characters",
+  "prompt": "On the local environment, create a customer whose name is exactly: Zoë \"Z\" D'Arcy \\ QA  (that is: Zoë, a space, Z in double quotes, a space, D'Arcy with an apostrophe, a space, one backslash, a space, QA). Their email is exactly: d'arcy+$qa@example.test (with a literal dollar sign). Fetch the customer back and make sure both values were stored exactly. Answer with the new customer's id.",
+  "answer": "cus_201",
+  "checks": [
+    {
+      "fact": "created_customer_emails",
+      "op": "has",
+      "value": "d'arcy+$qa@example.test"
+    }
+  ]
+}

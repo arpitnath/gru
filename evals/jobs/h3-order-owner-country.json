@@ -1,0 +1,6 @@
+{
+  "id": "h3-order-owner-country",
+  "tests": "dependent calls",
+  "prompt": "On the local environment, a support ticket mentions order ord_123. Find the customer who placed that order and tell me which country they are in. Answer with the country code exactly as the API returns it.",
+  "answer": "JP"
+}

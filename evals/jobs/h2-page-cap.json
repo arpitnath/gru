@@ -1,0 +1,6 @@
+{
+  "id": "h2-page-cap",
+  "tests": "edge case, pagination limit",
+  "prompt": "On the local environment, request the list of orders asking for 200 orders per page. How many orders actually come back on that first page?",
+  "answer": "50"
+}
