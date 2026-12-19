@@ -112,7 +112,7 @@ func explain(o options, _ io.Reader, v *view) error {
 	if len(o.args) != 1 {
 		return model.Problemf(model.Usage, "gru explain needs one request").WithFix("Find one with: gru find")
 	}
-	r, _, err := newRunner(o, true)
+	r, ws, err := newRunner(o, true)
 	if err != nil {
 		return err
 	}
@@ -126,6 +126,15 @@ func explain(o options, _ io.Reader, v *view) error {
 	for _, name := range report.Unresolved {
 		if setters := r.SetBy(name); len(setters) > 0 {
 			v.linef("%s is set by: %s", name, strings.Join(setters, ", "))
+		}
+	}
+	// What the last good response looked like, so the caller can name the values it wants before sending.
+	j := journal.Open(ws.Root)
+	if id, ok := j.LastGood(o.args[0], o.env); ok {
+		if raw, err := j.Body(id); err == nil {
+			if o, isJSON := outline(raw); isJSON {
+				v.linef("last response: %s", o)
+			}
 		}
 	}
 	return nil
@@ -173,7 +182,7 @@ func runRequests(o options, _ io.Reader, v *view) error {
 	for _, path := range paths {
 		results = append(results, r.Run(path))
 	}
-	v.mask = r.Mask
+	v.mask, v.parts = r.Mask, o.parts
 	v.saved(r)
 	return v.results(results, r)
 }
@@ -205,7 +214,7 @@ func send(o options, stdin io.Reader, v *view) error {
 		return err
 	}
 	result := r.Send(request)
-	v.mask = r.Mask
+	v.mask, v.parts = r.Mask, o.parts
 	v.saved(r)
 	return v.results([]runner.Result{result}, r)
 }
@@ -281,12 +290,15 @@ func body(o options, _ io.Reader, v *view) error {
 	if err != nil {
 		return err
 	}
-	if o.part != "" {
-		if raw, err = part(raw, o.part, ex.ID); err != nil {
+	if len(o.parts) == 1 && !v.shapeFirst {
+		if raw, err = part(raw, o.parts[0], ex.ID); err != nil {
 			return err
 		}
+		v.body(raw, ex.ID, o.parts[0])
+		return nil
 	}
-	v.body(raw, ex.ID, o.part)
+	v.parts = o.parts
+	v.response(raw, ex.ID)
 	return nil
 }
 

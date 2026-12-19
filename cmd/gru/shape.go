@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 )
 
@@ -11,11 +12,30 @@ import (
 func shape(body []byte) (string, bool) {
 	d := json.NewDecoder(bytes.NewReader(body))
 	d.UseNumber()
-	s, err := shapeOf(d, false)
+	s, err := shapeOf(d, false, false)
 	return s, err == nil
 }
 
-func shapeOf(d *json.Decoder, inArray bool) (string, error) {
+// outline is a shape with no text from the body in it: keys, numbers, and the length of each string.
+func outline(body []byte) (string, bool) {
+	d := json.NewDecoder(bytes.NewReader(body))
+	d.UseNumber()
+	s, err := shapeOf(d, false, true)
+	return s, err == nil
+}
+
+var plainKey = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,40}$`)
+
+// bounded is a key as it may be shown. The server writes keys too, so one that is long or reads like a
+// sentence is shown only by its length.
+func bounded(key string) string {
+	if plainKey.MatchString(key) {
+		return key
+	}
+	return fmt.Sprintf("key(%d)", len(key))
+}
+
+func shapeOf(d *json.Decoder, inArray, noText bool) (string, error) {
 	t, err := d.Token()
 	if err != nil {
 		return "", err
@@ -26,11 +46,11 @@ func shapeOf(d *json.Decoder, inArray bool) (string, error) {
 			var parts []string
 			for d.More() {
 				k, _ := d.Token()
-				sub, err := shapeOf(d, inArray)
+				sub, err := shapeOf(d, inArray, noText)
 				if err != nil {
 					return "", err
 				}
-				key := fmt.Sprint(k)
+				key := bounded(fmt.Sprint(k))
 				switch {
 				case !inArray:
 					key += ":" + sub
@@ -46,7 +66,7 @@ func shapeOf(d *json.Decoder, inArray bool) (string, error) {
 		}
 		n, first := 0, ""
 		for d.More() {
-			sub, err := shapeOf(d, true)
+			sub, err := shapeOf(d, true, noText)
 			if err != nil {
 				return "", err
 			}
@@ -63,6 +83,9 @@ func shapeOf(d *json.Decoder, inArray bool) (string, error) {
 	case string:
 		if inArray {
 			return "str", nil
+		}
+		if noText {
+			return fmt.Sprintf("str(%d)", len(v)), nil
 		}
 		if len(v) > 24 {
 			v = v[:24] + "…"

@@ -67,6 +67,9 @@ func (r *runner) prepare(names []string, tmp string) (map[string]tool, error) {
 		without.env = []string{"GRU_WITHOUT=" + idea}
 		known["gru-no-"+idea] = without
 	}
+	shapeFirst := known["gru"]
+	shapeFirst.env = []string{"GRU_SHAPE_FIRST=1"}
+	known["gru-shape-first"] = shapeFirst
 	tools := map[string]tool{}
 	for _, name := range names {
 		t, ok := known[name]

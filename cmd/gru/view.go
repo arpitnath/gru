@@ -34,6 +34,10 @@ type view struct {
 	left    int
 	dropped int
 	json    bool
+	// shapeFirst prints a response as its outline and never its text; values are printed only for the
+	// paths in parts. Outside shapeFirst, parts are printed in place of the body.
+	shapeFirst bool
+	parts      []string
 	// flat prints every failure of a long run on its own, without grouping by cause.
 	flat bool
 	// mask hides secrets. Every line printed goes through it.
@@ -122,6 +126,46 @@ func (v *view) body(raw []byte, id int, part string) {
 	v.linef("full: .gru/journal/r/%06d.body · part: gru body r%d -p '%s' · more: --max <bytes>", id, id, example)
 }
 
+// response prints what the caller asked to see of a body: the values it named, or the body, or in
+// shape-first only its outline.
+func (v *view) response(raw []byte, id int) {
+	switch {
+	case len(v.parts) > 0:
+		for _, path := range v.parts {
+			value, err := part(raw, path, id)
+			if err != nil {
+				v.linef("%s: %v", path, err)
+				continue
+			}
+			text := string(value)
+			if len(text) > v.max {
+				text = strings.ToValidUTF8(text[:v.max], "") + " …"
+			}
+			v.linef("%s = %s", path, text)
+		}
+	case v.shapeFirst:
+		v.outline(raw, id)
+	default:
+		v.body(raw, id, "")
+	}
+}
+
+// outline prints what can be said about a body without repeating any of its text.
+func (v *view) outline(raw []byte, id int) {
+	switch o, isJSON := outline(raw); {
+	case len(raw) == 0:
+		return
+	case !utf8.Valid(raw) || bytes.IndexByte(raw, 0) >= 0:
+		v.linef("body is not text: %s, stored at .gru/journal/r/%06d.body", size(len(raw)), id)
+		return
+	case isJSON:
+		v.line(o)
+	default:
+		v.linef("text, %s, %d lines", size(len(raw)), bytes.Count(raw, []byte("\n")))
+	}
+	v.linef("values: add -p <path> to the call, or gru body r%d -p <path>", id)
+}
+
 func (v *view) sent(s model.Sent, withBody bool) {
 	v.line(s.Method + " " + s.URL)
 	for _, h := range s.Headers {
@@ -144,14 +188,14 @@ func (v *view) result(res runner.Result, withPath, brief bool) {
 		return
 	}
 	v.verdict(ex, withPath)
-	if res.SameAs != 0 {
+	if res.SameAs != 0 && len(v.parts) == 0 {
 		v.linef("body: same as r%d", res.SameAs)
 	} else {
 		full := v.max
 		if brief {
 			v.max = min(v.max, briefBody)
 		}
-		v.body(res.Body, ex.ID, "")
+		v.response(res.Body, ex.ID)
 		v.max = full
 	}
 	passed := 0

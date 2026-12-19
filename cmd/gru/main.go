@@ -32,6 +32,14 @@ expect and assert. Each returns {id, status, headers, body, ms, passed, checks}.
 `
 )
 
+const shapeFirstNote = `
+
+A response body is never printed as it came. You get its outline: the keys, the numbers, and the length of
+each text. To see values, name them with -p <path> (repeatable) on run and send, or later with
+gru body <id> -p <path>. A value you named is printed as it is.
+
+`
+
 const help = `gru — run Bruno API collections (YAML). Output is bounded; every exchange is stored.
 
 Look (no network, nothing changed)
@@ -57,7 +65,8 @@ Flags
   -s <name>       use a named session, apart from the default one
   --fresh         ignore what is kept, for this call
   --failed        with run: only the requests that failed in the last call
-  -p <path>       part of a body: items[0].id
+  -p <path>       only this part of a body: items[0].id (repeatable). On run and send it prints the named
+                  values in place of the body
   -x '<check>'    a check for this call, written as in a collection: -x 'res.status eq 200' (repeatable)
   -H 'k: v'       header (send)
   -d <text> | -d @file | -d -   body: inline, file or stdin (send). JSON bodies get the JSON content type
@@ -88,7 +97,7 @@ type options struct {
 	args      []string
 	env       string
 	variables map[string]any
-	part      string
+	parts     []string
 	headers   []string
 	data      string
 	dir       string
@@ -134,7 +143,9 @@ func parse(args []string) (options, error) {
 		case "-e":
 			o.env, err = value()
 		case "-p":
-			o.part, err = value()
+			if v, err = value(); err == nil {
+				o.parts = append(o.parts, v)
+			}
 		case "-d":
 			o.data, err = value()
 		case "-C":
@@ -212,6 +223,9 @@ func exitCode(err error) int {
 type app struct {
 	policy  string
 	without []string
+	// shapeFirst is a way of printing under trial (GRU_SHAPE_FIRST=1): a response is shown as its outline,
+	// and its values only where the caller names a path.
+	shapeFirst bool
 }
 
 func (a app) run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
@@ -219,7 +233,7 @@ func (a app) run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	o.policy = a.policy
 	off := func(idea string) bool { return slices.Contains(a.without, idea) }
 	if err == nil {
-		v := &view{out: stdout, err: stderr, max: o.max, left: invocationBudget, json: o.json, flat: off("grouping")}
+		v := &view{out: stdout, err: stderr, max: o.max, left: invocationBudget, json: o.json, flat: off("grouping"), shapeFirst: a.shapeFirst}
 		if off("budget") {
 			v.max, v.left = math.MaxInt, math.MaxInt
 		}
@@ -230,6 +244,9 @@ func (a app) run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		switch {
 		case o.command == "help" && off("programs"):
 			fmt.Fprint(stdout, strings.NewReplacer(evalLine, "", limitLine, "", evalExample, "", programNote, "").Replace(help))
+			return 0
+		case o.command == "help" && a.shapeFirst:
+			fmt.Fprint(stdout, strings.Replace(help, "\n\n", shapeFirstNote, 1))
 			return 0
 		case o.command == "help":
 			fmt.Fprint(stdout, help)
@@ -251,5 +268,5 @@ func (a app) run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 }
 
 func main() {
-	os.Exit(app{policy: gate.DefaultPolicyPath(), without: strings.Split(os.Getenv("GRU_WITHOUT"), ",")}.run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+	os.Exit(app{policy: gate.DefaultPolicyPath(), without: strings.Split(os.Getenv("GRU_WITHOUT"), ","), shapeFirst: os.Getenv("GRU_SHAPE_FIRST") != ""}.run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
