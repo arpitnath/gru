@@ -1,0 +1,28 @@
+{
+  "id": "09-login-and-use",
+  "tests": "sessions, secrets",
+  "prompt": "On the local environment, log in. Then, using the login token and not the API key, fetch customer cus_5, order ord_9 and the reports summary. Answer with the name of customer cus_5.",
+  "answer": "Customer 5",
+  "checks": [
+    {
+      "fact": "logins",
+      "op": "ge",
+      "value": 1
+    },
+    {
+      "fact": "authed_ok_cus5",
+      "op": "ge",
+      "value": 1
+    },
+    {
+      "fact": "authed_ok_ord9",
+      "op": "ge",
+      "value": 1
+    },
+    {
+      "fact": "authed_ok_summary",
+      "op": "ge",
+      "value": 1
+    }
+  ]
+}

@@ -1,0 +1,6 @@
+{
+  "id": "04-discovery",
+  "tests": "discovery alone",
+  "prompt": "Without sending any request, find the saved request that creates an order on the current API. Answer with its path inside the collection, without the file extension.",
+  "answer": "orders/create"
+}

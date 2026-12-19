@@ -1,0 +1,7 @@
+{
+  "id": "02-triage",
+  "tests": "triage",
+  "faults": true,
+  "prompt": "On the local environment, run every request in the sanity folder. Some of them fail. Work out how many requests failed and how many distinct root causes there are. Answer as two numbers separated by a comma: failed,causes",
+  "answer": "14,2"
+}

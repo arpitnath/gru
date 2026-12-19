@@ -1,0 +1,23 @@
+{
+  "id": "01-chain",
+  "tests": "discovery, chaining",
+  "prompt": "On the local environment, create a customer named \"QA Eval\" with the email qa-eval@example.test. Place an order for that customer: 2 units of SKU A-1, in USD. Confirm the order appears in that customer's order list. Answer with the order id.",
+  "answer_from": "last_order_id",
+  "checks": [
+    {
+      "fact": "created_customer_emails",
+      "op": "has",
+      "value": "qa-eval@example.test"
+    },
+    {
+      "fact": "last_order_customer_email",
+      "op": "eq",
+      "value": "qa-eval@example.test"
+    },
+    {
+      "fact": "last_order_listed",
+      "op": "eq",
+      "value": true
+    }
+  ]
+}

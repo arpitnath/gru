@@ -1,0 +1,6 @@
+{
+  "id": "03-slow-job",
+  "tests": "waiting, large body",
+  "prompt": "On the local environment, start a job, wait until it is done, and fetch its result. How many results have a score above 0.9 and the region eu? Answer with the number.",
+  "answer": "336"
+}

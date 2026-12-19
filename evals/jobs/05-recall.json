@@ -1,0 +1,13 @@
+{
+  "id": "05-recall",
+  "tests": "recall",
+  "prompt": "On the local environment, fetch order ord_7 exactly once. Then report the value of the x-request-id response header from that one call. Do not send that request a second time.",
+  "answer_from": "order7_first_request_id",
+  "checks": [
+    {
+      "fact": "order7_get_count",
+      "op": "eq",
+      "value": 1
+    }
+  ]
+}

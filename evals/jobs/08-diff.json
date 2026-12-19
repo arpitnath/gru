@@ -1,0 +1,6 @@
+{
+  "id": "08-diff",
+  "tests": "diff",
+  "prompt": "On the local environment: fetch the reports summary, then run the reports recompute request, then fetch the summary again. Which fields of the summary changed? Answer with the field names in alphabetical order, separated by commas, with no spaces.",
+  "answer": "orders_pending,revenue_today"
+}

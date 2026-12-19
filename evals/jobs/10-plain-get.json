@@ -1,0 +1,6 @@
+{
+  "id": "10-plain-get",
+  "tests": "a baseline where gru should not win",
+  "prompt": "On the local environment, call the health endpoint. Answer with the HTTP status code.",
+  "answer": "200"
+}

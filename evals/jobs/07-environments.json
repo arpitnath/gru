@@ -1,0 +1,6 @@
+{
+  "id": "07-environments",
+  "tests": "environments",
+  "prompt": "Fetching order ord_7 works on the local environment and fails on the staging environment. Which variable in the staging environment is the cause? Answer with the variable's name.",
+  "answer": "api_version"
+}

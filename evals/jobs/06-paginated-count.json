@@ -1,0 +1,6 @@
+{
+  "id": "06-paginated-count",
+  "tests": "programs",
+  "prompt": "On the local environment, how many orders have the status shipped and a total above 500? The order list is paginated. Answer with the number.",
+  "answer": "51"
+}
