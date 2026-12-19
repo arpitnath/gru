@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
+	"github.com/arpitnath/gru/internal/gate"
 	"github.com/arpitnath/gru/internal/journal"
 	"github.com/arpitnath/gru/internal/model"
 	"github.com/arpitnath/gru/internal/runner"
@@ -35,12 +37,25 @@ func exchangeID(arg string) (int, error) {
 	return id, nil
 }
 
-func openJournal(o options) (*journal.Journal, error) {
+func openJournal(o options, v *view) (*journal.Journal, error) {
 	ws, err := workspace.Open(o.dir)
 	if err != nil {
 		return nil, err
 	}
+	v.mask = storedSecrets(ws.Root)
 	return journal.Open(ws.Root), nil
+}
+
+// storedSecrets hides, in exchanges read back later, the values kept in the collection's .env file. A secret
+// that exists only in the process environment of an earlier run cannot be known here.
+func storedSecrets(root string) func(string) string {
+	vault := gate.NewVault()
+	for _, value := range gate.LoadDotEnv(filepath.Join(root, ".env")) {
+		if len(value) >= 6 {
+			vault.Remember(value)
+		}
+	}
+	return vault.Mask
 }
 
 func newRunner(o options, needCollection bool) (*runner.Runner, *workspace.Workspace, error) {
@@ -53,7 +68,7 @@ func newRunner(o options, needCollection bool) (*runner.Runner, *workspace.Works
 			return nil, nil, err
 		}
 	}
-	r, err := runner.New(ws, journal.Open(ws.Root), runner.Options{Environment: o.env, Variables: o.variables, Checks: o.checks, Insecure: o.insecure, ExpandRuntime: o.expand})
+	r, err := runner.New(ws, journal.Open(ws.Root), runner.Options{Environment: o.env, Variables: o.variables, Checks: o.checks, Insecure: o.insecure, ExpandRuntime: o.expand, PolicyPath: o.policy})
 	return r, ws, err
 }
 
@@ -97,6 +112,7 @@ func explain(o options, _ io.Reader, v *view) error {
 	if err != nil {
 		return err
 	}
+	v.mask = r.Mask
 	sent, report, err := r.Explain(o.args[0])
 	if err != nil {
 		return err
@@ -130,6 +146,7 @@ func runRequests(o options, _ io.Reader, v *view) error {
 	for _, path := range paths {
 		results = append(results, r.Run(path))
 	}
+	v.mask = r.Mask
 	return v.results(results)
 }
 
@@ -159,7 +176,9 @@ func send(o options, stdin io.Reader, v *view) error {
 	if err != nil {
 		return err
 	}
-	return v.results([]runner.Result{r.Send(request)})
+	result := r.Send(request)
+	v.mask = r.Mask
+	return v.results([]runner.Result{result})
 }
 
 func bodyArgument(data string, stdin io.Reader) ([]byte, error) {
@@ -180,7 +199,7 @@ func bodyArgument(data string, stdin io.Reader) ([]byte, error) {
 }
 
 func logRecent(o options, _ io.Reader, v *view) error {
-	j, err := openJournal(o)
+	j, err := openJournal(o, v)
 	if err != nil {
 		return err
 	}
@@ -197,8 +216,8 @@ func logRecent(o options, _ io.Reader, v *view) error {
 	return nil
 }
 
-func storedExchange(o options) (*journal.Journal, model.Exchange, error) {
-	j, err := openJournal(o)
+func storedExchange(o options, v *view) (*journal.Journal, model.Exchange, error) {
+	j, err := openJournal(o, v)
 	if err != nil {
 		return nil, model.Exchange{}, err
 	}
@@ -213,7 +232,7 @@ func storedExchange(o options) (*journal.Journal, model.Exchange, error) {
 }
 
 func head(o options, _ io.Reader, v *view) error {
-	_, ex, err := storedExchange(o)
+	_, ex, err := storedExchange(o, v)
 	if err != nil {
 		return err
 	}
@@ -225,7 +244,7 @@ func head(o options, _ io.Reader, v *view) error {
 }
 
 func body(o options, _ io.Reader, v *view) error {
-	j, ex, err := storedExchange(o)
+	j, ex, err := storedExchange(o, v)
 	if err != nil {
 		return err
 	}
@@ -263,7 +282,7 @@ func diff(o options, _ io.Reader, v *view) error {
 	if len(o.args) == 0 || len(o.args) > 2 {
 		return model.Problemf(model.Usage, "gru diff needs one or two exchange ids").WithFix("Example: gru diff r7 r9")
 	}
-	j, err := openJournal(o)
+	j, err := openJournal(o, v)
 	if err != nil {
 		return err
 	}
@@ -315,5 +334,7 @@ func eval(o options, stdin io.Reader, v *view) error {
 	if err != nil {
 		return err
 	}
-	return v.program(r.Program(string(code), o.limit))
+	result := r.Program(string(code), o.limit)
+	v.mask = r.Mask
+	return v.program(result)
 }

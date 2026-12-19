@@ -35,6 +35,14 @@ type Response struct {
 	BodyHash    string   `json:"body_hash"`
 }
 
+// Decision is the Gate's answer for one request. A block says which rule it was and what a human would
+// have to change.
+type Decision struct {
+	Allowed bool   `json:"allowed"`
+	Rule    string `json:"rule,omitempty"`
+	Fix     string `json:"fix,omitempty"`
+}
+
 // Exchange is one request as sent and what came back. It is written once and never changed.
 type Exchange struct {
 	ID          int       `json:"id"`
@@ -50,6 +58,7 @@ type Exchange struct {
 	Checks      []Check   `json:"checks,omitempty"`
 	Set         []string  `json:"variables_set,omitempty"`
 	Unresolved  []string  `json:"unresolved,omitempty"`
+	Gate        *Decision `json:"gate,omitempty"`
 	Problem     *Problem  `json:"problem,omitempty"`
 }
 

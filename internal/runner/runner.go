@@ -5,10 +5,12 @@ import (
 	"context"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/arpitnath/gru/internal/box"
+	"github.com/arpitnath/gru/internal/gate"
 	"github.com/arpitnath/gru/internal/journal"
 	"github.com/arpitnath/gru/internal/model"
 	"github.com/arpitnath/gru/internal/resolver"
@@ -23,12 +25,16 @@ type Options struct {
 	Insecure    bool
 	// ExpandRuntime fills references inside values set while running, as Bruno does.
 	ExpandRuntime bool
+	// PolicyPath is the human-owned policy file. Empty means there is none.
+	PolicyPath string
 }
 
 type Runner struct {
 	ws          *workspace.Workspace
 	journal     *journal.Journal
 	client      *transport.Client
+	gate        *gate.Gate
+	vault       *gate.Vault
 	collection  model.Item
 	environment model.Item
 	envName     string
@@ -49,8 +55,11 @@ type Result struct {
 }
 
 func New(ws *workspace.Workspace, j *journal.Journal, opt Options) (*Runner, error) {
-	r := &Runner{ws: ws, journal: j, client: transport.New(), envName: opt.Environment, runtime: map[string]any{}, checks: opt.Checks,
-		filling: resolver.Options{ExpandRuntime: opt.ExpandRuntime}}
+	vault := gate.NewVault(gate.Environment{}, gate.LoadDotEnv(filepath.Join(ws.Root, ".env")))
+	g := gate.New(opt.PolicyPath, vault)
+	r := &Runner{ws: ws, journal: j, client: transport.New(g), gate: g, vault: vault,
+		envName: opt.Environment, runtime: map[string]any{}, checks: opt.Checks,
+		filling: resolver.Options{ExpandRuntime: opt.ExpandRuntime, Secret: vault.Value, Remember: vault.Remember}}
 	maps.Copy(r.runtime, opt.Variables)
 	if opt.Insecure {
 		r.client.Insecure()
@@ -67,12 +76,16 @@ func New(ws *workspace.Workspace, j *journal.Journal, opt Options) (*Runner, err
 	return r, nil
 }
 
+// adHocPath is the path recorded for a request that is not in the collection.
+const adHocPath = "send"
+
 // work is one request on its way through the steps.
 type work struct {
 	request model.Item
 	folders []model.Item
 	plan    model.Plan
 	hidden  model.Plan
+	home    string
 	engine  *box.Engine
 	dry     bool
 	result  Result
@@ -80,7 +93,7 @@ type work struct {
 
 type step func(*Runner, *work) *model.Problem
 
-var life = []step{merge, startBox, beforeScripts, resolve, send, afterResponse}
+var life = []step{merge, startBox, beforeScripts, resolve, pass, send, afterResponse}
 
 // Run runs a saved request by its path in the collection.
 func (r *Runner) Run(path string) Result {
@@ -93,7 +106,7 @@ func (r *Runner) Run(path string) Result {
 
 // Send runs a request that is not in the collection. It takes the same steps as a saved one.
 func (r *Runner) Send(request model.Item) Result {
-	request.Path, request.Kind = "send", model.RequestItem
+	request.Path, request.Kind = adHocPath, model.RequestItem
 	return r.execute(&work{request: request})
 }
 
@@ -121,6 +134,9 @@ func (r *Runner) execute(w *work) Result {
 		if ex.Problem = s(r, w); ex.Problem != nil {
 			break
 		}
+	}
+	if ex.Problem != nil && ex.Problem.Class == model.BlockedByGate {
+		ex.State = model.Blocked
 	}
 	if w.engine != nil {
 		w.engine.Close()
@@ -151,6 +167,9 @@ func merge(r *Runner, w *work) *model.Problem {
 	}
 	w.plan = resolver.Merge(r.collection, w.folders, w.request, r.environment, r.runtime)
 	w.plan.Assertions = append(slices.Clone(w.plan.Assertions), r.checks...)
+	if w.request.Path != adHocPath {
+		w.home = resolver.Home(w.plan)
+	}
 	return nil
 }
 
@@ -158,13 +177,8 @@ func startBox(r *Runner, w *work) *model.Problem {
 	if w.dry || !w.plan.NeedsBox() {
 		return nil
 	}
-	env := map[string]string{}
-	for _, kv := range os.Environ() {
-		name, value, _ := strings.Cut(kv, "=")
-		env[name] = value
-	}
 	engine, err := box.Start(box.Context{
-		Vars: w.plan.Scopes, Req: boxRequest(w.plan), ProcessEnv: env,
+		Vars: r.asScriptsSee(w.plan.Scopes), Req: boxRequest(w.plan), ProcessEnv: r.processEnvironment(),
 		EnvName: r.envName, CollectionName: r.collection.Name, Cwd: r.ws.Root,
 	})
 	if err != nil {
@@ -185,16 +199,23 @@ func boxRequest(p model.Plan) box.Request {
 
 // absorb takes what a script produced: its checks and logs, and the variables it set.
 func (r *Runner) absorb(w *work, out box.Outcome) {
-	w.result.Logs = out.Logs
+	w.result.Logs = w.result.Logs[:0]
+	for _, l := range out.Logs {
+		w.result.Logs = append(w.result.Logs, r.vault.Mask(l))
+	}
 	w.result.Exchange.Checks = w.result.Exchange.Checks[:0]
 	for _, c := range out.Results {
-		w.result.Exchange.Checks = append(w.result.Exchange.Checks, model.Check{Kind: c.Kind, Name: c.Name, OK: c.OK, Found: c.Error})
+		w.result.Exchange.Checks = append(w.result.Exchange.Checks, model.Check{Kind: c.Kind, Name: c.Name, OK: c.OK, Found: r.vault.Mask(c.Error)})
 	}
 	if out.Runtime != nil {
 		clear(r.runtime)
 		maps.Copy(r.runtime, model.Values(out.Runtime))
 	}
-	maps.Copy(w.plan.Scopes.Environment, model.Values(out.Env))
+	for name, value := range model.Values(out.Env) {
+		if !w.plan.Scopes.Secret[name] {
+			w.plan.Scopes.Environment[name] = value
+		}
+	}
 }
 
 func (r *Runner) scripts(w *work, phase string, codes []string) (box.Outcome, *model.Problem) {
@@ -250,7 +271,10 @@ func send(r *Runner, w *work) *model.Problem {
 	if w.dry {
 		return nil
 	}
-	reply, left, problem := r.client.Send(req)
+	reply, left, problem := r.client.Send(req, r.envName, secretHeaders(w.plan, w.hidden))
+	if problem != nil && problem.Class == model.BlockedByGate {
+		ex.Gate = &model.Decision{Rule: strings.TrimPrefix(problem.Message, "blocked: "), Fix: problem.Fix}
+	}
 	if problem != nil {
 		if left {
 			ex.State = model.SentNoReply
@@ -309,4 +333,95 @@ func afterResponse(r *Runner, w *work) *model.Problem {
 	}
 	r.absorb(w, out)
 	return nil
+}
+
+// Mask hides every secret this run has used. Anything shown to the caller goes through it.
+func (r *Runner) Mask(text string) string { return r.vault.Mask(text) }
+
+// asScriptsSee is the variable scopes with each secret replaced by its handle, unless a human has marked
+// that secret readable by scripts.
+func (r *Runner) asScriptsSee(scopes model.Scopes) model.Scopes {
+	shown := model.Scopes{Runtime: scopes.Runtime, Secret: scopes.Secret}
+	for _, layer := range []struct{ from, to *map[string]any }{
+		{&scopes.Collection, &shown.Collection}, {&scopes.Environment, &shown.Environment},
+		{&scopes.Folder, &shown.Folder}, {&scopes.Request, &shown.Request},
+	} {
+		*layer.to = maps.Clone(*layer.from)
+		for name := range *layer.to {
+			if !scopes.Secret[name] {
+				continue
+			}
+			if r.gate.Readable(name) {
+				(*layer.to)[name] = r.secretValue(scopes, name)
+			} else {
+				(*layer.to)[name] = gate.Handle(name)
+			}
+		}
+	}
+	return shown
+}
+
+// processEnvironment is the process environment as scripts see it: every value is a handle.
+func (r *Runner) processEnvironment() map[string]string {
+	env := map[string]string{}
+	for _, kv := range os.Environ() {
+		name, _, _ := strings.Cut(kv, "=")
+		env[name] = gate.Handle(processPrefix + name)
+	}
+	return env
+}
+
+const processPrefix = "process.env."
+
+func (r *Runner) secretValue(scopes model.Scopes, name string) string {
+	if env, ok := strings.CutPrefix(name, processPrefix); ok {
+		value := os.Getenv(env)
+		r.vault.Remember(value)
+		return value
+	}
+	for _, layer := range []map[string]any{scopes.Request, scopes.Folder, scopes.Environment, scopes.Collection} {
+		if value, ok := layer[name].(string); ok && value != "" && len(gate.Handles(value)) == 0 {
+			r.vault.Remember(value)
+			return value
+		}
+	}
+	value, _ := r.vault.Value(name)
+	return value
+}
+
+// pass puts the request to the Gate. Only when it is allowed do handles become real values.
+func pass(r *Runner, w *work) *model.Problem {
+	secrets := slices.Clone(w.result.Report.Secrets)
+	for _, field := range resolver.Fields(&w.plan) {
+		for _, name := range gate.Handles(*field) {
+			if !slices.Contains(secrets, name) {
+				secrets = append(secrets, name)
+			}
+		}
+	}
+	decision := r.gate.Check(gate.Request{Method: w.plan.Method, URL: w.plan.URL, Environment: r.envName, Secrets: secrets, Home: w.home})
+	w.result.Exchange.Gate = &decision
+	if !decision.Allowed {
+		return &model.Problem{Class: model.BlockedByGate, Message: "blocked: " + decision.Rule, Fix: decision.Fix}
+	}
+	shown := resolver.Fields(&w.hidden)
+	for i, field := range resolver.Fields(&w.plan) {
+		*shown[i] = gate.Redeem(*shown[i], func(string) string { return "***" })
+		*field = gate.Redeem(*field, func(name string) string { return r.secretValue(w.plan.Scopes, name) })
+	}
+	return nil
+}
+
+// secretHeaders are the headers whose value holds a secret: the ones that differ once secrets are hidden.
+func secretHeaders(plan, hidden model.Plan) []string {
+	var names []string
+	for i, h := range plan.Headers {
+		if i < len(hidden.Headers) && hidden.Headers[i].Value != h.Value {
+			names = append(names, h.Name)
+		}
+	}
+	if plan.Auth.Type == "apikey" {
+		names = append(names, plan.Auth.Key)
+	}
+	return names
 }

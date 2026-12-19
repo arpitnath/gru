@@ -47,10 +47,14 @@ func see(ex model.Exchange, body []byte) seen {
 // Program runs code the agent wrote. Each request it makes takes the same steps as a typed one and is recorded.
 func (r *Runner) Program(code string, limit time.Duration) ProgramResult {
 	var result ProgramResult
+	var blocked *model.Problem
 	finished := func(res Result) (any, error) {
 		ex := res.Exchange
 		if ex.ID != 0 {
 			result.Exchanges = append(result.Exchanges, ex.ID)
+		}
+		if ex.State == model.Blocked {
+			blocked = ex.Problem
 		}
 		if ex.State != model.Completed {
 			return nil, ex.Problem
@@ -108,11 +112,16 @@ func (r *Runner) Program(code string, limit time.Duration) ProgramResult {
 
 	var failed box.Failed
 	result.Value, result.Logs, err = engine.Program(code, host, limit)
+	for i, l := range result.Logs {
+		result.Logs[i] = r.vault.Mask(l)
+	}
 	switch {
 	case errors.Is(err, box.ErrTimeLimit):
 		result.Problem = model.Problemf(model.Refused, "the program reached its time limit of %v and was stopped", limit)
 	case errors.As(err, &failed):
 		result.Problem = model.Problemf(model.Failed, "program failed: %s", failed.Message)
+	case err != nil && blocked != nil && strings.Contains(err.Error(), blocked.Message):
+		result.Problem = blocked
 	case err != nil:
 		result.Problem = model.Problemf(model.Refused, "program error: %v", err)
 	}

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/arpitnath/gru/internal/gate"
 	"github.com/arpitnath/gru/internal/model"
 )
 
@@ -61,7 +62,11 @@ Examples
 In a program: run(path, variables), send(method, url, {headers, body}), exchange(id), sleep(ms),
 expect and assert. Each returns {id, status, headers, body, ms, passed, checks}. Only the returned value is printed.
 
-Exit: 0 ok · 1 a check failed · 2 usage · 3 not found · 4 network · 5 refused or script error · 6 blocked
+Secrets never appear in output. A human can limit what gru may do in ~/.config/gru/policy.yml:
+read-only environments, allowed and denied hosts, which hosts a secret may go to, a ceiling on requests.
+
+Exit: 0 ok · 1 a check failed · 2 usage · 3 not found · 4 network · 5 refused or script error
+      · 6 blocked by the policy: nothing was sent, and only a human can change that
 `
 
 type options struct {
@@ -79,6 +84,7 @@ type options struct {
 	json      bool
 	expand    bool
 	limit     time.Duration
+	policy    string
 }
 
 func parse(args []string) (options, error) {
@@ -178,8 +184,12 @@ func exitCode(err error) int {
 	return 0
 }
 
-func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+// app is gru as started: where the human-owned policy file is.
+type app struct{ policy string }
+
+func (a app) run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	o, err := parse(args)
+	o.policy = a.policy
 	if err == nil {
 		v := &view{out: stdout, err: stderr, max: o.max, left: invocationBudget, json: o.json}
 		defer v.close()
@@ -205,5 +215,5 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 }
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+	os.Exit(app{policy: gate.DefaultPolicyPath()}.run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }

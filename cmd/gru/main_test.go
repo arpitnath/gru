@@ -12,8 +12,9 @@ import (
 )
 
 type cli struct {
-	t    *testing.T
-	root string
+	t      *testing.T
+	root   string
+	policy string
 }
 
 func (c cli) run(args ...string) (string, int) {
@@ -24,7 +25,7 @@ func (c cli) run(args ...string) (string, int) {
 func (c cli) runWith(stdin string, args ...string) (string, int) {
 	c.t.Helper()
 	var out, errOut bytes.Buffer
-	code := run(append(args, "-C", c.root), strings.NewReader(stdin), &out, &errOut)
+	code := app{policy: c.policy}.run(append(args, "-C", c.root), strings.NewReader(stdin), &out, &errOut)
 	return out.String(), code
 }
 
@@ -44,7 +45,7 @@ func newCollection(t *testing.T, handler http.HandlerFunc) (cli, *httptest.Serve
 		os.MkdirAll(filepath.Dir(path), 0o755)
 		os.WriteFile(path, []byte(content), 0o644)
 	}
-	return cli{t, root}, server
+	return cli{t: t, root: root, policy: filepath.Join(t.TempDir(), "policy.yml")}, server
 }
 
 func users(total int) http.HandlerFunc {
@@ -167,4 +168,51 @@ func TestEvalTimeLimitIsExitFive(t *testing.T) {
 	if code != 5 || !strings.Contains(out, "time limit of 200ms") {
 		t.Fatalf("exit %d, output %q", code, out)
 	}
+}
+
+func TestBlockedByThePolicyIsExitSixAndSendsNothing(t *testing.T) {
+	hits := 0
+	c, _ := newCollection(t, func(w http.ResponseWriter, r *http.Request) { hits++ })
+	os.WriteFile(c.policy, []byte("environments:\n  local:\n    methods: [GET]\n"), 0o600)
+	out, code := c.run("send", "DELETE", "{{host}}/users/1", "-e", "local")
+	if code != 6 || hits != 0 || !strings.Contains(out, "blocked") || !strings.Contains(out, c.policy) {
+		t.Fatalf("exit %d, %d requests sent, output %q", code, hits, out)
+	}
+	if out, code := c.run("log"); code != 0 || !strings.Contains(out, "blocked") {
+		t.Fatalf("the blocked request is not in the log: %q", out)
+	}
+}
+
+func TestSecretIsNeverPrinted(t *testing.T) {
+	t.Setenv("API_KEY", "s3cr3t-key-value")
+	c, _ := newCollection(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"you_sent":%q}`, r.Header.Get("x-api-key"))
+	})
+	os.WriteFile(filepath.Join(c.root, "environments", "local.yml"), append(mustRead(t, filepath.Join(c.root, "environments", "local.yml")), []byte("  - name: api_key\n    secret: true\n")...), 0o644)
+	addRequest(t, c, "keyed", "info:\n  name: r\n  type: http\n\nhttp:\n  method: GET\n  url: \"{{host}}/x\"\n  headers:\n    - name: x-api-key\n      value: \"{{api_key}}\"\n")
+	for _, args := range [][]string{
+		{"run", "keyed", "-e", "local"},
+		{"run", "keyed", "-e", "local", "-x", "res.body.you_sent eq nope"},
+		{"run", "keyed", "-e", "local", "-o", "json", "-x", "res.body.you_sent eq nope"},
+		{"explain", "keyed", "-e", "local"},
+	} {
+		out, _ := c.run(args...)
+		if strings.Contains(out, "s3cr3t-key-value") {
+			t.Errorf("gru %v printed the secret: %q", args, out)
+		}
+	}
+	out, _ := c.runWith(`const r = await run('keyed'); console.log(r.body.you_sent); return r.body;`, "eval", "-", "-e", "local")
+	if strings.Contains(out, "s3cr3t-key-value") || !strings.Contains(out, "***") {
+		t.Errorf("a program's result printed the secret: %q", out)
+	}
+}
+
+func mustRead(t *testing.T, path string) []byte {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
 }

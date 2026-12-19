@@ -4,7 +4,9 @@ package transport
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptrace"
@@ -14,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/arpitnath/gru/internal/gate"
 	"github.com/arpitnath/gru/internal/model"
 )
 
@@ -21,12 +24,41 @@ const defaultTimeout = 30 * time.Second
 
 var contentTypes = map[string]string{"json": "application/json", "xml": "application/xml", "form-urlencoded": "application/x-www-form-urlencoded"}
 
-type Client struct{ http *http.Client }
+// Client sends requests. Every connection it makes, and every redirect it follows, is put to the Gate.
+type Client struct {
+	http        *http.Client
+	gate        *gate.Gate
+	environment string
+	secret      []string
+}
 
 // New returns a client whose cookies and connections last for one invocation.
-func New() *Client {
+func New(g *gate.Gate) *Client {
 	jar, _ := cookiejar.New(nil)
-	return &Client{http: &http.Client{Jar: jar}}
+	c := &Client{gate: g}
+	dialer := &net.Dialer{Timeout: 15 * time.Second, Control: g.Control}
+	c.http = &http.Client{
+		Jar:           jar,
+		Transport:     &http.Transport{DialContext: dialer.DialContext, Proxy: http.ProxyFromEnvironment, ForceAttemptHTTP2: true, TLSClientConfig: &tls.Config{}},
+		CheckRedirect: c.redirect,
+	}
+	return c
+}
+
+// redirect puts each hop to the Gate, and drops headers that carried a secret when the hop goes to another host.
+func (c *Client) redirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	if d := c.gate.Check(gate.Request{Method: req.Method, URL: req.URL.String(), Environment: c.environment}); !d.Allowed {
+		return &gate.Blocked{Decision: d}
+	}
+	if req.URL.Host != via[0].URL.Host {
+		for _, name := range c.secret {
+			req.Header.Del(name)
+		}
+	}
+	return nil
 }
 
 type Reply struct {
@@ -130,14 +162,19 @@ func Describe(req *http.Request, text string, plan model.Plan) model.Sent {
 	return sent
 }
 
-// Send sends the request. left reports whether the request had gone out when a failure happened,
-// which is the difference between "not sent" and "sent, no reply".
-func (c *Client) Send(req *http.Request) (reply Reply, left bool, problem *model.Problem) {
+// Send sends the request. secretHeaders are the headers that carry a secret. left reports whether the
+// request had gone out when a failure happened: the difference between "not sent" and "sent, no reply".
+func (c *Client) Send(req *http.Request, environment string, secretHeaders []string) (reply Reply, left bool, problem *model.Problem) {
+	c.environment, c.secret = environment, secretHeaders
 	trace := &httptrace.ClientTrace{WroteRequest: func(httptrace.WroteRequestInfo) { left = true }}
 	req = req.WithContext(httptrace.WithClientTrace(req.Context(), trace))
 
 	start := time.Now()
 	res, err := c.http.Do(req)
+	var blocked *gate.Blocked
+	if errors.As(err, &blocked) {
+		return reply, left, &model.Problem{Class: model.BlockedByGate, Message: "blocked: " + blocked.Decision.Rule, Fix: blocked.Decision.Fix}
+	}
 	if err != nil {
 		return reply, left, model.Problemf(model.Network, "network: %v", err)
 	}
@@ -163,5 +200,5 @@ func (c *Client) Send(req *http.Request) (reply Reply, left bool, problem *model
 
 // Insecure turns off certificate checks for this client.
 func (c *Client) Insecure() {
-	c.http.Transport = &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, Proxy: http.ProxyFromEnvironment}
+	c.http.Transport.(*http.Transport).TLSClientConfig.InsecureSkipVerify = true
 }

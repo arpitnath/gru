@@ -2,6 +2,7 @@ package resolver
 
 import (
 	"encoding/json"
+	"net/url"
 	"os"
 	"slices"
 	"strconv"
@@ -20,6 +21,10 @@ type Options struct {
 	Dynamic Dynamic
 	// ExpandRuntime fills references inside values set while running, as Bruno does.
 	ExpandRuntime bool
+	// Secret finds the value of a secret that a collection file names without a value.
+	Secret func(name string) (string, bool)
+	// Remember is told every secret value placed into the plan, so it can be hidden wherever text is shown.
+	Remember func(value string)
 }
 
 // Report is what filling a plan found out, for the caller to show.
@@ -28,6 +33,8 @@ type Report struct {
 	Unresolved []string
 	// LeftAlone are the variables set while running whose value holds a reference that was not filled.
 	LeftAlone []string
+	// Secrets are the names of the secrets whose values were placed into the plan.
+	Secrets []string
 }
 
 type origin int
@@ -129,8 +136,8 @@ func (f *filler) lookup(name string) (value any, from origin, secret, found bool
 					return nil, from, secret, false
 				}
 			}
-			if secret && v == "" {
-				v = fromEnvironment(key)
+			if secret && v == "" && f.options.Secret != nil {
+				v, _ = f.options.Secret(key)
 			}
 			return v, from, secret, true
 		}
@@ -139,14 +146,6 @@ func (f *filler) lookup(name string) (value any, from origin, secret, found bool
 		}
 	}
 	return nil, 0, false, false
-}
-
-// fromEnvironment finds a secret that a collection file names without a value. Step 5 moves this to the Vault.
-func fromEnvironment(name string) string {
-	if v, ok := os.LookupEnv(name); ok {
-		return v
-	}
-	return os.Getenv(strings.ToUpper(name))
 }
 
 func (f *filler) note(list *[]string, name string) {
@@ -208,6 +207,10 @@ func (f *filler) piece(p piece, inside []string) (real, hidden string) {
 	}
 	if secret {
 		hidden = masked
+		f.note(&f.report.Secrets, p.name)
+		if f.options.Remember != nil {
+			f.options.Remember(real)
+		}
 	}
 	return real, hidden
 }
@@ -222,24 +225,10 @@ func Fill(plan *model.Plan, options Options) (model.Plan, Report, *model.Problem
 	hidden := *plan
 	hidden.Headers, hidden.Params, hidden.Body.Form = slices.Clone(plan.Headers), slices.Clone(plan.Params), slices.Clone(plan.Body.Form)
 
-	both := func(real, hide *string) { *real, *hide = f.fill(*real, nil) }
-	both(&plan.URL, &hidden.URL)
-	both(&plan.Body.Text, &hidden.Body.Text)
-	for i := range plan.Headers {
-		both(&plan.Headers[i].Value, &hidden.Headers[i].Value)
+	shown := Fields(&hidden)
+	for i, field := range Fields(plan) {
+		*field, *shown[i] = f.fill(*field, nil)
 	}
-	for i := range plan.Params {
-		both(&plan.Params[i].Value, &hidden.Params[i].Value)
-	}
-	for i := range plan.Body.Form {
-		both(&plan.Body.Form[i].Value, &hidden.Body.Form[i].Value)
-	}
-	a, m := &plan.Auth, &hidden.Auth
-	both(&a.Username, &m.Username)
-	both(&a.Password, &m.Password)
-	both(&a.Token, &m.Token)
-	both(&a.Key, &m.Key)
-	both(&a.Value, &m.Value)
 
 	switch {
 	case f.cycle != nil:
@@ -250,4 +239,33 @@ func Fill(plan *model.Plan, options Options) (model.Plan, Report, *model.Problem
 	}
 	slices.Sort(f.report.Unresolved)
 	return hidden, f.report, nil
+}
+
+// Fields are the texts of a plan that can hold a reference, in a fixed order.
+func Fields(plan *model.Plan) []*string {
+	fields := []*string{&plan.URL, &plan.Body.Text, &plan.Auth.Username, &plan.Auth.Password, &plan.Auth.Token, &plan.Auth.Key, &plan.Auth.Value}
+	for i := range plan.Headers {
+		fields = append(fields, &plan.Headers[i].Value)
+	}
+	for i := range plan.Params {
+		fields = append(fields, &plan.Params[i].Value)
+	}
+	for i := range plan.Body.Form {
+		fields = append(fields, &plan.Body.Form[i].Value)
+	}
+	return fields
+}
+
+// Home is the host, with its port, of the request's URL as the collection's files define it: nothing set
+// while running is used. It is empty when the host cannot be known that way.
+func Home(plan model.Plan) string {
+	scopes := plan.Scopes
+	scopes.Runtime = nil
+	f := &filler{scopes: scopes}
+	written, _ := f.fill(plan.URL, nil)
+	u, err := url.Parse(written)
+	if err != nil || strings.Contains(u.Host, "{") {
+		return ""
+	}
+	return u.Host
 }

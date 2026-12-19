@@ -29,9 +29,14 @@ type view struct {
 	left    int
 	dropped int
 	json    bool
+	// mask hides secrets. Every line printed goes through it.
+	mask func(string) string
 }
 
 func (v *view) line(text string) {
+	if v.mask != nil {
+		text = v.mask(text)
+	}
 	text += "\n"
 	if len(text) > v.left-noteReserve {
 		v.dropped++
@@ -262,7 +267,11 @@ func (v *view) machine(all []runner.Result, exit int) {
 		out.Exchanges = append(out.Exchanges, m)
 	}
 	encoded, _ := json.Marshal(out)
-	fmt.Fprintf(v.out, "%s\n", encoded)
+	text := string(encoded)
+	if v.mask != nil {
+		text = v.mask(text)
+	}
+	fmt.Fprintln(v.out, text)
 }
 
 func (v *view) logLine(l journal.Line) {

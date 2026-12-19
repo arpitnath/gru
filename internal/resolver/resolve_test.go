@@ -2,6 +2,7 @@ package resolver
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -23,7 +24,7 @@ func scopes() model.Scopes {
 func one(t *testing.T, s model.Scopes, text string) (string, string, Report) {
 	t.Helper()
 	plan := model.Plan{URL: text, Scopes: s}
-	masked, report, problem := Fill(&plan, Options{})
+	masked, report, problem := Fill(&plan, Options{Secret: func(name string) (string, bool) { return os.LookupEnv(strings.ToUpper(name)) }})
 	if problem != nil {
 		t.Fatalf("%q: %v", text, problem)
 	}
@@ -129,7 +130,7 @@ func TestSecretIsRealOnTheWireAndMaskedEverywhereElse(t *testing.T) {
 	}
 }
 
-func TestSecretWithNoValueInTheFileComesFromTheEnvironment(t *testing.T) {
+func TestSecretWithNoValueInTheFileIsAskedFor(t *testing.T) {
 	t.Setenv("PAYMENT_TOKEN", "from-env")
 	s := scopes()
 	s.Environment["payment_token"] = ""
