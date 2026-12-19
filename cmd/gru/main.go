@@ -33,9 +33,11 @@ Flags
   -e <env>        environment, for every request in the call
   -v k=v          set a variable for this call (repeatable)
   -p <path>       part of a body: items[0].id
+  -x '<check>'    a check for this call, written as in a collection: -x 'res.status eq 200' (repeatable)
   -H 'k: v'       header (send)
   -d <text> | -d @file | -d -   body: inline, file or stdin (send). JSON bodies get the JSON content type
-  --max <bytes>   body bytes to print (default 2000)
+  --max <bytes>   body bytes to print (default 2000). One call never prints more than 8000 bytes
+  -o json         machine-readable result, without bodies
   --insecure      do not verify TLS certificates
   -C <dir>        collection folder (default: the nearest one at or above the current folder)
 
@@ -61,6 +63,8 @@ type options struct {
 	dir       string
 	max       int
 	insecure  bool
+	checks    []model.Assertion
+	json      bool
 }
 
 func parse(args []string) (options, error) {
@@ -90,6 +94,21 @@ func parse(args []string) (options, error) {
 			o.data, err = value()
 		case "-C":
 			o.dir, err = value()
+		case "-x":
+			if v, err = value(); err == nil {
+				fields := strings.Fields(v)
+				if len(fields) < 2 {
+					return o, model.Problemf(model.Usage, "-x needs an expression and an operator, got %q", v).WithFix("Example: -x 'res.status eq 200'")
+				}
+				o.checks = append(o.checks, model.Assertion{Expression: fields[0], Operator: fields[1], Value: strings.Join(fields[2:], " ")})
+			}
+		case "-o":
+			if v, err = value(); err == nil {
+				if v != "json" {
+					return o, model.Problemf(model.Usage, "-o accepts only json, got %q", v)
+				}
+				o.json = true
+			}
 		case "-H":
 			if v, err = value(); err == nil {
 				o.headers = append(o.headers, v)
@@ -140,7 +159,8 @@ func exitCode(err error) int {
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	o, err := parse(args)
 	if err == nil {
-		v := &view{out: stdout, err: stderr, max: o.max}
+		v := &view{out: stdout, err: stderr, max: o.max, left: invocationBudget, json: o.json}
+		defer v.close()
 		command, known := commands[o.command]
 		switch {
 		case o.command == "help":

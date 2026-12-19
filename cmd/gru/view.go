@@ -2,23 +2,50 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/arpitnath/gru/internal/journal"
 	"github.com/arpitnath/gru/internal/model"
 	"github.com/arpitnath/gru/internal/runner"
 )
 
-// view is the only code that writes to the caller. Everything it prints is bounded.
+const (
+	invocationBudget = 8000
+	noteReserve      = 200
+)
+
+// view is the only code that writes to the caller. One invocation never prints more than invocationBudget
+// bytes; what does not fit is counted and reported in a closing note.
 type view struct {
-	out io.Writer
-	err io.Writer
-	max int
+	out     io.Writer
+	err     io.Writer
+	max     int
+	left    int
+	dropped int
+	json    bool
 }
 
-func (v *view) line(text string) { fmt.Fprintln(v.out, text) }
+func (v *view) line(text string) {
+	text += "\n"
+	if len(text) > v.left-noteReserve {
+		v.dropped++
+		return
+	}
+	v.left -= len(text)
+	io.WriteString(v.out, text)
+}
+
+func (v *view) linef(format string, args ...any) { v.line(fmt.Sprintf(format, args...)) }
+
+func (v *view) close() {
+	if v.dropped > 0 {
+		fmt.Fprintf(v.out, "… %d more lines not shown: one call prints at most %d bytes. Everything is stored: gru log, gru head <id>, gru body <id>\n", v.dropped, invocationBudget)
+	}
+}
 
 func size(n int) string {
 	if n < 1024 {
@@ -48,25 +75,37 @@ func (v *view) verdict(ex model.Exchange, withPath bool) {
 	v.line(head)
 }
 
+// body prints a body inside the budget: whole when small, as its shape when it is large JSON, otherwise its
+// start. Whenever something is left out, the next line says where the rest is and how to get it.
 func (v *view) body(raw []byte, id int, part string) {
 	raw = bytes.TrimSpace(raw)
 	if len(raw) == 0 {
 		return
 	}
-	if len(raw) <= v.max {
+	if !utf8.Valid(raw) || bytes.IndexByte(raw, 0) >= 0 {
+		v.linef("body is not text: %s, stored at .gru/journal/r/%06d.body", size(len(raw)), id)
+		return
+	}
+	limit := min(v.max, v.left-2*noteReserve)
+	if len(raw) <= limit {
 		v.line(string(raw))
 		return
 	}
-	if outline, ok := shape(raw); ok && len(outline) <= v.max {
+	if outline, ok := shape(raw); ok && len(outline) <= limit {
 		v.line(outline)
-	} else {
-		fmt.Fprintf(v.out, "%s\n… cut at %d of %d bytes\n", raw[:v.max], v.max, len(raw))
+	} else if limit > 0 {
+		cut := limit
+		for cut > 0 && !utf8.RuneStart(raw[cut]) {
+			cut--
+		}
+		v.line(string(raw[:cut]))
+		v.linef("… cut at %d of %d bytes", cut, len(raw))
 	}
 	example := "items[0]"
 	if part != "" {
 		example = part + "[0]"
 	}
-	fmt.Fprintf(v.out, "full: .gru/journal/r/%06d.body · part: gru body r%d -p '%s' · more: --max <bytes>\n", id, id, example)
+	v.linef("full: .gru/journal/r/%06d.body · part: gru body r%d -p '%s' · more: --max <bytes>", id, id, example)
 }
 
 func (v *view) sent(s model.Sent, withBody bool) {
@@ -90,7 +129,11 @@ func (v *view) result(res runner.Result, withPath bool) {
 		return
 	}
 	v.verdict(ex, withPath)
-	v.body(res.Body, ex.ID, "")
+	if res.SameAs != 0 {
+		v.linef("body: same as r%d", res.SameAs)
+	} else {
+		v.body(res.Body, ex.ID, "")
+	}
 	passed := 0
 	for _, c := range ex.Checks {
 		if c.OK {
@@ -98,22 +141,24 @@ func (v *view) result(res runner.Result, withPath bool) {
 		}
 	}
 	if len(ex.Checks) > 0 {
-		fmt.Fprintf(v.out, "checks %d/%d\n", passed, len(ex.Checks))
+		v.linef("checks %d/%d", passed, len(ex.Checks))
 	}
 	for _, c := range ex.Checks {
 		if !c.OK {
-			fmt.Fprintf(v.out, "FAIL %s %s (%s)\n", c.Kind, c.Name, c.Found)
+			v.linef("FAIL %s %s (%s)", c.Kind, c.Name, c.Found)
 		}
 	}
 	if ex.Problem != nil {
 		v.line(ex.Problem.Error())
 	}
 	if ex.State == model.Completed && (!ex.Passed() || ex.Response.Status >= 400) {
-		fmt.Fprint(v.out, "sent: ")
-		v.sent(ex.Sent, false)
+		v.line("sent: " + ex.Sent.Method + " " + ex.Sent.URL)
+		for _, h := range ex.Sent.Headers {
+			v.line("  " + h.Name + ": " + h.Value)
+		}
 	}
 	if res.NotRecorded != nil {
-		fmt.Fprintf(v.out, "not recorded: %v\n", res.NotRecorded)
+		v.linef("not recorded: %v", res.NotRecorded)
 	}
 }
 
@@ -128,26 +173,77 @@ func class(res runner.Result) int {
 	return 0
 }
 
-// results prints one result in full, or for a longer flow the failures and a count.
+// results prints the verdict first. A single result is printed in full; a flow of up to three shows each
+// one; a longer flow shows only the failures.
 func (v *view) results(all []runner.Result) error {
-	worst, failed, quiet := 0, 0, len(all) > 3
+	worst, failed := 0, 0
 	for _, res := range all {
 		c := class(res)
 		worst = max(worst, c)
 		if c != 0 {
 			failed++
 		}
-		if !quiet || c != 0 {
-			v.result(res, len(all) > 1)
-		}
 	}
-	if quiet {
-		fmt.Fprintf(v.out, "%d run, %d ok, %d failed\n", len(all), len(all)-failed, failed)
+	switch {
+	case v.json:
+		v.machine(all, worst)
+	default:
+		if len(all) > 1 {
+			v.linef("%d run, %d ok, %d failed", len(all), len(all)-failed, failed)
+		}
+		for _, res := range all {
+			if len(all) <= 3 || class(res) != 0 {
+				v.result(res, len(all) > 1)
+			}
+		}
 	}
 	if worst != 0 {
 		return silent(worst)
 	}
 	return nil
+}
+
+type machineExchange struct {
+	ID      string         `json:"id"`
+	Path    string         `json:"path"`
+	State   model.State    `json:"state"`
+	Status  int            `json:"status"`
+	Millis  int64          `json:"ms"`
+	Size    int            `json:"size"`
+	Type    string         `json:"content_type"`
+	Passed  bool           `json:"passed"`
+	SameAs  string         `json:"same_as,omitempty"`
+	Checks  []model.Check  `json:"checks"`
+	Set     []string       `json:"variables_set"`
+	Problem *model.Problem `json:"problem,omitempty"`
+}
+
+// machine prints the result for a program to read. Its fields are frozen: add, never rename or remove.
+func (v *view) machine(all []runner.Result, exit int) {
+	out := struct {
+		OK        bool              `json:"ok"`
+		Exit      int               `json:"exit"`
+		Exchanges []machineExchange `json:"exchanges"`
+	}{OK: exit == 0, Exit: exit, Exchanges: []machineExchange{}}
+	for _, res := range all {
+		ex := res.Exchange
+		m := machineExchange{
+			ID: fmt.Sprintf("r%d", ex.ID), Path: ex.Path, State: ex.State, Status: ex.Response.Status, Millis: ex.Millis,
+			Size: ex.Response.Size, Type: ex.Response.ContentType, Passed: ex.Passed(), Checks: ex.Checks, Set: ex.Set, Problem: ex.Problem,
+		}
+		if m.Checks == nil {
+			m.Checks = []model.Check{}
+		}
+		if m.Set == nil {
+			m.Set = []string{}
+		}
+		if res.SameAs != 0 {
+			m.SameAs = fmt.Sprintf("r%d", res.SameAs)
+		}
+		out.Exchanges = append(out.Exchanges, m)
+	}
+	encoded, _ := json.Marshal(out)
+	fmt.Fprintf(v.out, "%s\n", encoded)
 }
 
 func (v *view) logLine(l journal.Line) {
@@ -158,13 +254,13 @@ func (v *view) logLine(l journal.Line) {
 	case !l.Passed:
 		state = "FAIL"
 	}
-	fmt.Fprintf(v.out, "r%d  %d  %s %s  %dms  %s  %s  %s\n", l.ID, l.Status, l.Method, l.Path, l.Millis, size(l.Size), l.Environment, state)
+	v.linef("r%d  %d  %s %s  %dms  %s  %s  %s", l.ID, l.Status, l.Method, l.Path, l.Millis, size(l.Size), l.Environment, state)
 }
 
 func (v *view) diff(older, newer model.Exchange, lines []string) {
-	fmt.Fprintf(v.out, "r%d → r%d  %s\n", older.ID, newer.ID, newer.Path)
+	v.linef("r%d → r%d  %s", older.ID, newer.ID, newer.Path)
 	if older.Response.Status != newer.Response.Status {
-		fmt.Fprintf(v.out, "~ status: %d → %d\n", older.Response.Status, newer.Response.Status)
+		v.linef("~ status: %d → %d", older.Response.Status, newer.Response.Status)
 	}
 	if len(lines) == 0 {
 		v.line("body: same")
@@ -175,6 +271,6 @@ func (v *view) diff(older, newer model.Exchange, lines []string) {
 		v.line(l)
 	}
 	if len(lines) > most {
-		fmt.Fprintf(v.out, "… %d more differences; see both with: gru body r%d and gru body r%d\n", len(lines)-most, older.ID, newer.ID)
+		v.linef("… %d more differences; see both with: gru body r%d and gru body r%d", len(lines)-most, older.ID, newer.ID)
 	}
 }

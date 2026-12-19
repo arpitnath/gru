@@ -130,3 +130,14 @@ func (j *Journal) LastGood(path, environment string) (int, bool) {
 	}
 	return 0, false
 }
+
+// SameBody returns the newest exchange before id, of the same request and environment, whose body was identical.
+func (j *Journal) SameBody(path, environment, bodyHash string, id int) (int, bool) {
+	lines, _ := j.lines()
+	for i := len(lines) - 1; i >= 0; i-- {
+		if l := lines[i]; l.ID < id && l.Path == path && l.Environment == environment && l.BodyHash == bodyHash {
+			return l.ID, true
+		}
+	}
+	return 0, false
+}

@@ -19,6 +19,7 @@ import (
 type Options struct {
 	Environment string
 	Variables   map[string]any
+	Checks      []model.Assertion
 	Insecure    bool
 }
 
@@ -30,6 +31,7 @@ type Runner struct {
 	environment model.Item
 	envName     string
 	runtime     map[string]any
+	checks      []model.Assertion
 	boxStarts   int
 }
 
@@ -38,11 +40,12 @@ type Result struct {
 	Exchange    model.Exchange
 	Body        []byte
 	Logs        []string
+	SameAs      int
 	NotRecorded error
 }
 
 func New(ws *workspace.Workspace, j *journal.Journal, opt Options) (*Runner, error) {
-	r := &Runner{ws: ws, journal: j, client: transport.New(), envName: opt.Environment, runtime: map[string]any{}}
+	r := &Runner{ws: ws, journal: j, client: transport.New(), envName: opt.Environment, runtime: map[string]any{}, checks: opt.Checks}
 	maps.Copy(r.runtime, opt.Variables)
 	if opt.Insecure {
 		r.client.Insecure()
@@ -123,6 +126,9 @@ func (r *Runner) execute(w *work) Result {
 	}
 	slices.Sort(ex.Set)
 	w.result.NotRecorded = r.journal.Write(ex, w.result.Body)
+	if len(w.result.Body) > 0 && w.result.NotRecorded == nil {
+		w.result.SameAs, _ = r.journal.SameBody(ex.Path, ex.Environment, ex.Response.BodyHash, ex.ID)
+	}
 	return w.result
 }
 
@@ -138,6 +144,7 @@ func merge(r *Runner, w *work) *model.Problem {
 		return model.Problemf(model.Refused, "%s is a %s request, which gru does not support yet", w.request.Path, t)
 	}
 	w.plan = resolver.Merge(r.collection, w.folders, w.request, r.environment, r.runtime)
+	w.plan.Assertions = append(slices.Clone(w.plan.Assertions), r.checks...)
 	return nil
 }
 

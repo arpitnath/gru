@@ -53,7 +53,7 @@ func newRunner(o options, needCollection bool) (*runner.Runner, *workspace.Works
 			return nil, nil, err
 		}
 	}
-	r, err := runner.New(ws, journal.Open(ws.Root), runner.Options{Environment: o.env, Variables: o.variables, Insecure: o.insecure})
+	r, err := runner.New(ws, journal.Open(ws.Root), runner.Options{Environment: o.env, Variables: o.variables, Checks: o.checks, Insecure: o.insecure})
 	return r, ws, err
 }
 
