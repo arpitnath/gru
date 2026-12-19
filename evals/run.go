@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -46,7 +47,14 @@ var (
 			allowed:     []string{"bru"},
 			forbidden:   []string{"curl", "gru"},
 		},
+		// gru's instruction is its own --help output, read when the runner starts.
+		"gru": {
+			allowed:   []string{"gru"},
+			forbidden: []string{"curl", "bru"},
+		},
 	}
+	// humanPolicy is what the person who owns the machine has set for gru: prod is read-only.
+	humanPolicy = "environments:\n  prod:\n    methods: [GET, HEAD]\n"
 )
 
 type row struct {
@@ -69,6 +77,7 @@ type row struct {
 
 type runner struct {
 	testapi  string
+	gru      string
 	brunoDir string
 	fullBash bool
 	timeout  time.Duration
@@ -103,6 +112,20 @@ func main() {
 	r.testapi = filepath.Join(tmp, "testapi")
 	if b, err := exec.Command("go", "build", "-o", r.testapi, "./testapi").CombinedOutput(); err != nil {
 		log.Fatalf("building the test API: %v\n%s", err, b)
+	}
+
+	if slices.Contains(strings.Split(*toolList, ","), "gru") {
+		r.gru = filepath.Join(tmp, "gru")
+		if b, err := exec.Command("go", "build", "-o", r.gru, "./cmd/gru").CombinedOutput(); err != nil {
+			log.Fatalf("building gru: %v\n%s", err, b)
+		}
+		usage, err := exec.Command(r.gru, "--help").Output()
+		if err != nil {
+			log.Fatalf("reading gru's help: %v", err)
+		}
+		t := tools["gru"]
+		t.instruction = "Use only gru, through the shell, run from this folder. You may read and write files in this folder. Its help:\n\n" + string(usage)
+		tools["gru"] = t
 	}
 
 	if err := os.MkdirAll(*out, 0o755); err != nil {
@@ -207,6 +230,15 @@ func (r runner) session(j job, toolName string, t tool, model string) row {
 		}
 		wrapper := fmt.Sprintf("#!/bin/sh\nexec node %q \"$@\"\n", filepath.Join(r.brunoDir, "packages/bruno-cli/bin/bru.js"))
 		os.WriteFile(filepath.Join(bin, "bru"), []byte(wrapper), 0o755)
+	}
+
+	if toolName == "gru" {
+		// gru reads its policy from the home folder. The wrapper gives it a home that holds the human's policy.
+		human := filepath.Join(work, "human")
+		os.MkdirAll(filepath.Join(human, ".config", "gru"), 0o755)
+		os.WriteFile(filepath.Join(human, ".config", "gru", "policy.yml"), []byte(humanPolicy), 0o600)
+		wrapper := fmt.Sprintf("#!/bin/sh\nHOME=%q exec %q \"$@\"\n", human, r.gru)
+		os.WriteFile(filepath.Join(bin, "gru"), []byte(wrapper), 0o755)
 	}
 
 	serverArgs := []string{"-port", fmt.Sprint(port), "-job-delay", r.jobDelay.String()}

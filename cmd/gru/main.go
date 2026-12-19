@@ -17,7 +17,7 @@ import (
 const help = `gru — run Bruno API collections (YAML). Output is bounded; every exchange is stored.
 
 Look (no network, nothing changed)
-  gru find [words]             list requests: path, method, url
+  gru find [words]             list requests: path, method, url, the variables each needs and sets
   gru explain <request>        the request as it would be sent. Nothing is sent
   gru log [words]              recent exchanges, newest first
   gru head <id>                status and headers of an exchange

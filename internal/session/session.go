@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -34,6 +35,12 @@ type Created struct {
 	Time     time.Time `json:"time"`
 }
 
+// Token is an OAuth2 access token, kept until it expires so each call does not fetch its own.
+type Token struct {
+	Value   string    `json:"value"`
+	Expires time.Time `json:"expires"`
+}
+
 // Session is the stored state. Overlay holds, per environment, the variables scripts set there: the
 // environment file itself is never changed.
 type Session struct {
@@ -41,6 +48,7 @@ type Session struct {
 	Overlay     map[string]map[string]any `json:"overlay"`
 	Cookies     []Cookie                  `json:"cookies"`
 	Created     []Created                 `json:"created"`
+	Tokens      map[string]Token          `json:"tokens,omitempty"`
 	Environment string                    `json:"environment"`
 	Updated     time.Time                 `json:"updated"`
 }
@@ -53,11 +61,12 @@ type Changes struct {
 	Overlay     map[string]map[string]any
 	Cookies     []Cookie
 	Created     []Created
+	Tokens      map[string]Token
 	Environment string
 }
 
 func (c Changes) empty() bool {
-	return len(c.Set)+len(c.Removed)+len(c.Overlay)+len(c.Cookies)+len(c.Created) == 0 && c.Environment == ""
+	return len(c.Set)+len(c.Removed)+len(c.Overlay)+len(c.Cookies)+len(c.Created)+len(c.Tokens) == 0 && c.Environment == ""
 }
 
 type Store struct {
@@ -102,6 +111,7 @@ func (s *Store) Load() (Session, error) {
 		stored.Overlay = map[string]map[string]any{}
 	}
 	stored.Cookies = slices.DeleteFunc(stored.Cookies, func(c Cookie) bool { return !c.Expires.IsZero() && c.Expires.Before(s.now()) })
+	maps.DeleteFunc(stored.Tokens, func(_ string, t Token) bool { return t.Expires.Before(s.now()) })
 	return stored, nil
 }
 
@@ -128,6 +138,10 @@ func (c Changes) apply(stored *Session) {
 		stored.Cookies = slices.DeleteFunc(stored.Cookies, func(old Cookie) bool { return sameCookie(old, cookie) })
 		stored.Cookies = append(stored.Cookies, cookie)
 	}
+	if len(c.Tokens) > 0 && stored.Tokens == nil {
+		stored.Tokens = map[string]Token{}
+	}
+	maps.Copy(stored.Tokens, c.Tokens)
 	stored.Created = append(stored.Created, c.Created...)
 	if extra := len(stored.Created) - keepCreated; extra > 0 {
 		stored.Created = stored.Created[extra:]

@@ -109,7 +109,18 @@ func headers(in []yamlPair) []model.Header {
 // auth reads an auth block. A file with no auth block means no auth, as in Bruno: it does not inherit.
 func auth(n yaml.Node) model.Auth {
 	var a struct {
-		Type, Username, Password, Token, Key, Value, Placement string
+		Type, Username, Password, Token, Key, Value, Flow, Scope string
+		// placement is a word for an API key and a mapping for nothing else gru reads.
+		Placement      yaml.Node
+		AccessTokenURL string `yaml:"accessTokenUrl"`
+		Credentials    struct {
+			ClientID     string `yaml:"clientId"`
+			ClientSecret string `yaml:"clientSecret"`
+			Placement    string
+		}
+		TokenConfig struct {
+			Placement struct{ Header, Query string }
+		} `yaml:"tokenConfig"`
 	}
 	switch n.Kind {
 	case yaml.ScalarNode:
@@ -123,7 +134,11 @@ func auth(n yaml.Node) model.Auth {
 	default:
 		a.Type = "none"
 	}
-	return model.Auth(a)
+	return model.Auth{
+		Type: a.Type, Username: a.Username, Password: a.Password, Token: a.Token, Key: a.Key, Value: a.Value, Placement: a.Placement.Value,
+		Flow: a.Flow, TokenURL: a.AccessTokenURL, ClientID: a.Credentials.ClientID, ClientSecret: a.Credentials.ClientSecret,
+		ClientPlacement: a.Credentials.Placement, Scope: a.Scope, TokenPrefix: a.TokenConfig.Placement.Header, TokenQuery: a.TokenConfig.Placement.Query,
+	}
 }
 
 func (b yamlBlock) into(item *model.Item) {

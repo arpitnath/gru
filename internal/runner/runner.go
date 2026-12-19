@@ -52,6 +52,7 @@ type Runner struct {
 	store   *session.Store
 	loaded  map[string]any
 	overlay map[string]any
+	tokens  map[string]session.Token
 	changes session.Changes
 	// Warning is something about the session the caller should be told, such as a damaged file set aside.
 	Warning string
@@ -110,7 +111,7 @@ type step func(*Runner, *work) *model.Problem
 // life is the steps of one request, in order. A script may make a request of its own, which goes through the
 // same steps, so this is a function and not a variable that would refer to itself.
 func life() []step {
-	return []step{merge, startBox, beforeScripts, resolve, pass, send, afterResponse}
+	return []step{merge, startBox, beforeScripts, resolve, pass, authorize, send, afterResponse}
 }
 
 // Run runs a saved request by its path in the collection.
@@ -313,7 +314,11 @@ func send(r *Runner, w *work) *model.Problem {
 	if w.dry {
 		return nil
 	}
-	reply, left, problem := r.client.Send(req, r.envName, secretHeaders(w.plan, w.hidden))
+	secret := secretHeaders(w.plan, w.hidden)
+	reply, left, problem := r.client.Send(req, r.envName, secret)
+	if again, challenged := transport.Answer(req, reply, w.plan.Auth); problem == nil && challenged {
+		reply, left, problem = r.client.Send(again, r.envName, append(secret, "Authorization"))
+	}
 	if problem != nil && problem.Class == model.BlockedByGate {
 		ex.Gate = &model.Decision{Rule: strings.TrimPrefix(problem.Message, "blocked: "), Fix: problem.Fix}
 	}
@@ -435,25 +440,43 @@ func (r *Runner) secretValue(scopes model.Scopes, name string) string {
 
 // pass puts the request to the Gate. Only when it is allowed do handles become real values.
 func pass(r *Runner, w *work) *model.Problem {
-	secrets := slices.Clone(w.result.Report.Secrets)
-	for _, field := range resolver.Fields(&w.plan) {
+	secrets := w.result.Report.Secrets
+	if w.plan.Auth.Type == "oauth2" {
+		secrets = append(slices.Clone(secrets), accessTokenName)
+	}
+	decision := r.release(&w.plan, &w.hidden, secrets, w.home)
+	w.result.Exchange.Gate = &decision
+	return blocked(decision)
+}
+
+func blocked(d model.Decision) *model.Problem {
+	if d.Allowed {
+		return nil
+	}
+	return &model.Problem{Class: model.BlockedByGate, Message: "blocked: " + d.Rule, Fix: d.Fix}
+}
+
+// release puts a filled plan to the Gate and, when it is allowed, swaps each handle for its secret.
+// secrets are the names already known to be in the plan; hidden is the copy that is shown.
+func (r *Runner) release(plan, hidden *model.Plan, secrets []string, home string) model.Decision {
+	secrets = slices.Clone(secrets)
+	for _, field := range resolver.Fields(plan) {
 		for _, name := range gate.Handles(*field) {
 			if !slices.Contains(secrets, name) {
 				secrets = append(secrets, name)
 			}
 		}
 	}
-	decision := r.gate.Check(gate.Request{Method: w.plan.Method, URL: w.plan.URL, Environment: r.envName, Secrets: secrets, Home: w.home})
-	w.result.Exchange.Gate = &decision
+	decision := r.gate.Check(gate.Request{Method: plan.Method, URL: plan.URL, Environment: r.envName, Secrets: secrets, Home: home})
 	if !decision.Allowed {
-		return &model.Problem{Class: model.BlockedByGate, Message: "blocked: " + decision.Rule, Fix: decision.Fix}
+		return decision
 	}
-	shown := resolver.Fields(&w.hidden)
-	for i, field := range resolver.Fields(&w.plan) {
+	shown := resolver.Fields(hidden)
+	for i, field := range resolver.Fields(plan) {
 		*shown[i] = gate.Redeem(*shown[i], func(string) string { return "***" })
-		*field = gate.Redeem(*field, func(name string) string { return r.secretValue(w.plan.Scopes, name) })
+		*field = gate.Redeem(*field, func(name string) string { return r.secretValue(plan.Scopes, name) })
 	}
-	return nil
+	return decision
 }
 
 // secretHeaders are the headers whose value holds a secret: the ones that differ once secrets are hidden.

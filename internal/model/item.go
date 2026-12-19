@@ -65,6 +65,16 @@ type Auth struct {
 	Key       string
 	Value     string
 	Placement string
+
+	// OAuth2, as Bruno's files name it.
+	Flow            string
+	TokenURL        string
+	ClientID        string
+	ClientSecret    string
+	ClientPlacement string
+	Scope           string
+	TokenPrefix     string
+	TokenQuery      string
 }
 
 type Variable struct {

@@ -50,7 +50,8 @@ One Mac, local server, measured with hyperfine.
 
 ## Not supported
 
-`.bru` files, GraphQL, multipart and file bodies, OAuth, NTLM, digest, cookies from scripts, reports.
+`.bru` files, GraphQL, multipart and file bodies, OAuth2 flows other than client credentials, OAuth1, NTLM,
+AWS signatures, cookies from scripts, reports.
 Unsupported requests are refused, not sent differently.
 
 ## Layout

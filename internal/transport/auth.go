@@ -10,6 +10,8 @@ func applyAuth(req *http.Request, plan model.Plan) *model.Problem {
 	a := plan.Auth
 	switch a.Type {
 	case "", "none", "inherit":
+	case "digest":
+		// Nothing to add yet: the server challenges first, and Answer builds the second request.
 	case "basic":
 		req.SetBasicAuth(a.Username, a.Password)
 	case "bearer":

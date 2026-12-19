@@ -20,7 +20,7 @@ func (r *Runner) open(opt Options) {
 		name = defaultSession
 	}
 	r.store = session.Open(r.ws.Root, name)
-	r.overlay, r.loaded = map[string]any{}, map[string]any{}
+	r.overlay, r.loaded, r.tokens = map[string]any{}, map[string]any{}, map[string]session.Token{}
 	if opt.Fresh {
 		return
 	}
@@ -31,6 +31,10 @@ func (r *Runner) open(opt Options) {
 	maps.Copy(r.runtime, stored.Runtime)
 	maps.Copy(r.loaded, stored.Runtime)
 	maps.Copy(r.overlay, stored.Overlay[r.envName])
+	for key, token := range stored.Tokens {
+		r.tokens[key] = token
+		r.vault.Remember(token.Value)
+	}
 	byOrigin := map[string][]*http.Cookie{}
 	for _, c := range stored.Cookies {
 		byOrigin[c.Origin] = append(byOrigin[c.Origin], &http.Cookie{
