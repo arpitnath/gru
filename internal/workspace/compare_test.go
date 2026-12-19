@@ -76,9 +76,14 @@ func TestSameAsBrunosParser(t *testing.T) {
 	if dir == "" {
 		t.Skip("SKIPPED, not passed: set BRUNO_DIR to a Bruno checkout to compare with Bruno's own YAML parser")
 	}
+	// COLLECTIONS names other folders to compare instead of Bruno's own fixtures, such as converted real collections.
+	roots := []string{filepath.Join(dir, "packages/bruno-tests"), filepath.Join(dir, "e2e")}
+	if other := os.Getenv("COLLECTIONS"); other != "" {
+		roots = filepath.SplitList(other)
+	}
 	var files []string
-	for _, root := range []string{"packages/bruno-tests", "e2e"} {
-		filepath.WalkDir(filepath.Join(dir, root), func(p string, d fs.DirEntry, err error) error {
+	for _, root := range roots {
+		filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() {
 				if d != nil && d.IsDir() && d.Name() == "node_modules" {
 					return filepath.SkipDir

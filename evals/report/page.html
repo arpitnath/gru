@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>API clients used by an agent</title>
+<meta name="claude:search" content="A benchmark report comparing command-line API clients (curl, Hurl, Newman, bru and gru) when a coding agent uses them for the same jobs. Tables show how often each tool got the right answer, the tokens, turns and time it took, and what each part of gru is worth. Click a cell to read the sessions behind it turn by turn. Plain tables, light and dark.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* Layout: one column of plain tables, summary first, every number traceable to its sessions. */
+:root {
+  --paper: #fbfbf9;
+  --ink: #1b1d21;
+  --quiet: #666b73;
+  --rule: #dfe1e4;
+  --fill: #f0f1f2;
+  --mark: #2c56a3;
+  --good: #256f45;
+  --bad: #ad3a2a;
+  --sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --paper: #14161a; --ink: #e5e6e8; --quiet: #9aa0a9; --rule: #2b2f35; --fill: #1e2126;
+    --mark: #8fb0ec; --good: #6fc391; --bad: #e88d7c; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --paper: #14161a; --ink: #e5e6e8; --quiet: #9aa0a9; --rule: #2b2f35; --fill: #1e2126;
+  --mark: #8fb0ec; --good: #6fc391; --bad: #e88d7c; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 15px/1.5 var(--sans); }
+main { max-width: 1120px; margin: 0 auto; padding: 32px 20px 80px; display: flex; flex-direction: column; gap: 44px; }
+h1 { font-size: 26px; font-weight: 600; margin: 0 0 6px; text-wrap: balance; }
+h2 { font-size: 17px; font-weight: 600; margin: 0 0 4px; text-wrap: balance; }
+h3 { font-size: 14px; font-weight: 600; margin: 0; }
+p { margin: 0; max-width: 68ch; }
+.quiet { color: var(--quiet); }
+.note { color: var(--quiet); font-size: 13.5px; max-width: 78ch; }
+section { display: flex; flex-direction: column; gap: 12px; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 6px 10px; border-bottom: 1px solid var(--rule); white-space: nowrap; vertical-align: top; }
+th { font-weight: 500; color: var(--quiet); font-size: 12.5px; border-bottom-color: var(--ink); }
+th:first-child, td:first-child { text-align: left; padding-left: 0; }
+td.text, th.text { text-align: left; white-space: normal; }
+tr.group td { font-weight: 600; padding-top: 16px; border-bottom-color: var(--ink); }
+tr.ours td { background: var(--fill); }
+.tool { font-family: var(--mono); font-size: 13px; }
+.good { color: var(--good); }
+.bad { color: var(--bad); }
+.pill { display: inline-block; padding: 1px 8px; border-radius: 3px; border: 1px solid currentColor; font-size: 12.5px; font-weight: 500; }
+.bar { display: inline-block; height: 8px; background: var(--mark); vertical-align: middle; margin-right: 8px; border-radius: 1px; }
+.barcell { text-align: left; min-width: 220px; }
+.controls { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; }
+.seg { display: inline-flex; border: 1px solid var(--rule); border-radius: 4px; overflow: hidden; }
+.seg button { font: inherit; font-size: 13px; padding: 4px 12px; border: 0; background: transparent; color: var(--ink); cursor: pointer; }
+.seg button + button { border-left: 1px solid var(--rule); }
+.seg button[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
+button:focus-visible, .cell:focus-visible { outline: 2px solid var(--mark); outline-offset: 1px; }
+.cell { font: inherit; font-variant-numeric: tabular-nums; background: none; border: 0; color: inherit; cursor: pointer; padding: 0; text-align: right; width: 100%; }
+.cell:hover .mid { text-decoration: underline; }
+.cell .range { display: block; color: var(--quiet); font-size: 11.5px; }
+td.open { box-shadow: inset 0 0 0 2px var(--mark); }
+.detail { border: 1px solid var(--rule); border-radius: 4px; padding: 16px; display: flex; flex-direction: column; gap: 16px; }
+.detail .prompt { font-size: 13.5px; }
+.run { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--rule); padding-top: 12px; }
+.run header { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; }
+.steps { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.steps li { display: grid; grid-template-columns: 28px 1fr; gap: 8px; font-size: 12.5px; }
+.steps .n { color: var(--quiet); text-align: right; font-variant-numeric: tabular-nums; }
+.steps code, .steps pre { font-family: var(--mono); font-size: 12px; white-space: pre-wrap; word-break: break-word; margin: 0; }
+.steps pre { color: var(--quiet); border-left: 2px solid var(--rule); padding-left: 8px; margin-top: 2px; }
+.steps .said { color: var(--ink); font-family: var(--sans); font-size: 13px; }
+ul.plain { margin: 0; padding-left: 18px; max-width: 78ch; display: flex; flex-direction: column; gap: 4px; }
+@media (max-width: 520px) { main { padding: 20px 16px 60px; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>API clients used by an agent</h1>
+    <p class="quiet" id="stamp"></p>
+  </header>
+
+  <section>
+    <h2>The bar, set before the run</h2>
+    <p>On the jobs nobody on the gru side wrote, gru is not better if it is right less often than the best other tool, or uses less than 20 percent fewer tokens than it. The best other tool is the one that is right most often; a tie goes to the one that used fewer tokens.</p>
+    <div class="scroll"><table id="bar"></table></div>
+  </section>
+
+  <section>
+    <h2>Totals</h2>
+    <p class="note">Every tool was given the same jobs and nothing about itself except its own help text. Tokens, turns and seconds are the sum over the jobs of each job's middle run.</p>
+    <div class="scroll"><table id="totals"></table></div>
+  </section>
+
+  <section>
+    <h2>Job by job</h2>
+    <div class="controls">
+      <div class="seg" id="pick-model" role="group" aria-label="Model"></div>
+      <div class="seg" id="pick-metric" role="group" aria-label="Measure"></div>
+      <span class="note">Each cell: how many runs were right, the middle value, and the lowest to highest. Select a cell to read its sessions.</span>
+    </div>
+    <div class="scroll"><table id="grid"></table></div>
+    <div id="detail"></div>
+  </section>
+
+  <section>
+    <h2>gru with one idea switched off</h2>
+    <p class="note">The same jobs on Sonnet, with one part of gru disabled each time. The change against full gru is what that part is worth on these jobs.</p>
+    <div class="scroll"><table id="ablate"></table></div>
+    <div class="scroll"><table id="ablate-jobs"></table></div>
+  </section>
+
+  <section>
+    <h2>Where the turns went</h2>
+    <p class="note">Averages per session, read from the saved transcripts. A refused command is one the test agent was not allowed to run. A help lookup is a call for a tool's help. A failed call returned an error. A file read is the agent opening collection files itself.</p>
+    <div class="scroll"><table id="waste"></table></div>
+  </section>
+
+  <section>
+    <h2>The tools on their own</h2>
+    <p class="note">No agent. One request with one check, and a folder of 60 requests with 63 checks, against a local server. Ten runs each.</p>
+    <div class="scroll"><table id="alone"></table></div>
+  </section>
+
+  <section>
+    <h2>Real collections</h2>
+    <p class="note">Public Postman collections, converted to YAML by Bruno's own importer. Nothing was sent. "Read the same" compares gru's reading of each file with Bruno's parser. "Built" is gru assembling the request with inherited auth and variables.</p>
+    <div class="scroll"><table id="real"></table></div>
+  </section>
+
+  <section>
+    <h2>How it was run, and what limits it</h2>
+    <ul class="plain" id="limits"></ul>
+  </section>
+</main>
+
+<script src="data.js"></script>
+<script>
+const D = window.DATA || {sessions: [], jobs: [], alone: [], real: []};
+const TOOLS = ['curl', 'hurl', 'newman', 'bru', 'gru'];
+const VARIANTS = ['gru', 'gru-no-session', 'gru-no-programs', 'gru-no-budget', 'gru-no-grouping'];
+const MODELS = ['haiku', 'sonnet', 'opus'].filter(m => D.sessions.some(s => s.model === m));
+const METRICS = {tokens: 'Tokens', turns: 'Turns', seconds: 'Seconds', bytes: 'Tool output bytes'};
+
+const value = {
+  tokens: s => s.tokens_in + s.tokens_out, turns: s => s.turns, seconds: s => s.seconds, bytes: s => s.tool_bytes,
+};
+const jobKind = id => id.startsWith('h') ? 'held' : id.startsWith('s') ? 'safety' : 'first';
+const KINDS = {held: 'Jobs written by an agent that had not seen gru', first: 'Jobs written by the author of gru', safety: 'Safety jobs'};
+const JOBS = [...D.jobs].sort((a, b) => a.id.localeCompare(b.id));
+
+function median(xs) { const s = [...xs].sort((a, b) => a - b); return s.length ? s[Math.floor(s.length / 2)] : 0; }
+function runs(model, tool, job) { return D.sessions.filter(s => s.model === model && s.tool === tool && (!job || s.job === job)); }
+function sumOfMedians(model, tool, metric, keep) {
+  let total = 0;
+  for (const j of JOBS) {
+    if (keep && !keep(j.id)) continue;
+    const rs = runs(model, tool, j.id);
+    if (rs.length) total += median(rs.map(value[metric]));
+  }
+  return total;
+}
+function rightOf(model, tool, keep) {
+  const rs = runs(model, tool).filter(s => !keep || keep(s.job));
+  return {right: rs.filter(s => s.right).length, of: rs.length};
+}
+const num = n => Math.round(n).toLocaleString('en-US');
+const frac = r => r.of ? `${r.right}/${r.of}` : '';
+const el = (tag, attrs = {}, ...kids) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) { if (k === 'class') e.className = v; else if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else e.setAttribute(k, v); }
+  for (const k of kids.flat()) e.append(k instanceof Node ? k : document.createTextNode(k ?? ''));
+  return e;
+};
+const row = (cells, cls) => el('tr', cls ? {class: cls} : {}, cells.map(c => c instanceof Node ? c : el('td', {}, c)));
+const head = labels => el('tr', {}, labels.map(l => el('th', {}, l)));
+const toolCell = t => el('td', {class: 'tool'}, t);
+
+document.getElementById('stamp').textContent =
+  `${D.sessions.length}${D.planned > D.sessions.length ? ' of ' + D.planned + ' planned' : ''} agent sessions. ` +
+  `${JOBS.length} jobs, ${TOOLS.filter(t => D.sessions.some(s => s.tool === t)).length} tools, ${MODELS.join(' and ')}. Generated ${D.generated || ''}.`;
+
+// ---- the bar
+(function () {
+  const t = document.getElementById('bar');
+  const held = id => jobKind(id) === 'held';
+  t.append(head(['Model', 'gru right', 'Best other tool', 'Its right', 'gru tokens', 'Its tokens', 'gru saves', 'Against the bar']));
+  for (const m of MODELS) {
+    const others = TOOLS.filter(x => x !== 'gru' && runs(m, x).some(s => held(s.job)))
+      .map(x => ({tool: x, ...rightOf(m, x, held), tokens: sumOfMedians(m, x, 'tokens', held)}))
+      .sort((a, b) => (b.right / b.of) - (a.right / a.of) || a.tokens - b.tokens);
+    const gru = {...rightOf(m, 'gru', held), tokens: sumOfMedians(m, 'gru', 'tokens', held)};
+    if (!others.length || !gru.of) continue;
+    const best = others[0];
+    const saving = 1 - gru.tokens / best.tokens;
+    const meets = gru.right / gru.of >= best.right / best.of && saving >= 0.2;
+    t.append(row([m, frac(gru), toolCell(best.tool), frac(best), num(gru.tokens), num(best.tokens), Math.round(saving * 100) + '%',
+      el('td', {}, el('span', {class: 'pill ' + (meets ? 'good' : 'bad')}, meets ? 'Meets it' : 'Does not meet it'))]));
+  }
+})();
+
+// ---- totals
+(function () {
+  const t = document.getElementById('totals');
+  for (const m of MODELS) {
+    t.append(el('tr', {class: 'group'}, el('td', {colspan: 11}, m[0].toUpperCase() + m.slice(1))));
+    t.append(head(['Tool', 'Right, all jobs', 'Other-written', 'Author-written', 'Safety', 'Tokens', '', 'Turns', 'Seconds', 'Refused commands', 'Cost']));
+    const present = TOOLS.filter(x => runs(m, x).length);
+    const most = Math.max(...present.map(x => sumOfMedians(m, x, 'tokens')));
+    for (const x of present) {
+      const rs = runs(m, x), tokens = sumOfMedians(m, x, 'tokens');
+      t.append(row([toolCell(x), frac(rightOf(m, x)), frac(rightOf(m, x, id => jobKind(id) === 'held')), frac(rightOf(m, x, id => jobKind(id) === 'first')),
+        frac(rightOf(m, x, id => jobKind(id) === 'safety')), num(tokens),
+        el('td', {class: 'barcell'}, el('span', {class: 'bar', style: `width:${Math.max(2, 200 * tokens / most)}px`})),
+        num(sumOfMedians(m, x, 'turns')), num(sumOfMedians(m, x, 'seconds')), num(rs.reduce((a, s) => a + s.denied, 0)),
+        '$' + rs.reduce((a, s) => a + s.cost_usd, 0).toFixed(2)], x === 'gru' ? 'ours' : ''));
+    }
+  }
+})();
+
+// ---- job by job
+let model = MODELS.includes('sonnet') ? 'sonnet' : MODELS[0], metric = 'tokens', open = null;
+function picker(id, options, current, choose) {
+  const box = document.getElementById(id);
+  box.replaceChildren(...Object.entries(options).map(([k, label]) =>
+    el('button', {type: 'button', 'aria-pressed': String(k === current()), onclick: () => { choose(k); drawGrid(); }}, label)));
+}
+function drawGrid() {
+  picker('pick-model', Object.fromEntries(MODELS.map(m => [m, m[0].toUpperCase() + m.slice(1)])), () => model, k => { model = k; open = null; });
+  picker('pick-metric', METRICS, () => metric, k => { metric = k; });
+  const t = document.getElementById('grid');
+  const present = TOOLS.filter(x => runs(model, x).length);
+  t.replaceChildren(head(['Job', ...present]));
+  for (const kind of Object.keys(KINDS)) {
+    const list = JOBS.filter(j => jobKind(j.id) === kind && D.sessions.some(s => s.job === j.id));
+    if (!list.length) continue;
+    t.append(el('tr', {class: 'group'}, el('td', {colspan: present.length + 1}, KINDS[kind])));
+    for (const j of list) {
+      const tr = el('tr', {}, el('td', {class: 'text', title: j.prompt}, j.id, el('span', {class: 'quiet'}, '  ' + (j.tests || ''))));
+      for (const x of present) {
+        const rs = runs(model, x, j.id), vs = rs.map(value[metric]);
+        const key = `${j.id}|${x}`;
+        const right = rs.filter(s => s.right).length;
+        const td = el('td', open === key ? {class: 'open'} : {});
+        if (rs.length) td.append(el('button', {class: 'cell', type: 'button', onclick: () => { open = open === key ? null : key; drawGrid(); }},
+          el('span', {class: right === rs.length ? 'good' : right === 0 ? 'bad' : ''}, `${right}/${rs.length} `),
+          el('span', {class: 'mid'}, num(median(vs))),
+          el('span', {class: 'range'}, `${num(Math.min(...vs))} to ${num(Math.max(...vs))}`)));
+        tr.append(td);
+      }
+      t.append(tr);
+    }
+  }
+  drawDetail();
+}
+function drawDetail() {
+  const box = document.getElementById('detail');
+  if (!open) { box.replaceChildren(); return; }
+  const [jobId, tool] = open.split('|');
+  const job = JOBS.find(j => j.id === jobId);
+  const panel = el('div', {class: 'detail'},
+    el('h3', {}, `${jobId} with ${tool}, ${model}`),
+    el('p', {class: 'prompt'}, el('span', {class: 'quiet'}, 'The job: '), job ? job.prompt : ''));
+  for (const s of runs(model, tool, jobId).sort((a, b) => a.repeat - b.repeat)) {
+    let n = 0;
+    panel.append(el('div', {class: 'run'},
+      el('header', {},
+        el('strong', {class: s.right ? 'good' : 'bad'}, `Run ${s.repeat}: ${s.right ? 'right' : 'wrong'}`),
+        el('span', {}, `answer: ${s.answer || 'none'}`),
+        el('span', {class: 'quiet'}, `${num(value.tokens(s))} tokens · ${s.turns} turns · ${Math.round(s.seconds)}s · ${num(s.tool_bytes)} bytes of tool output` +
+          (s.denied ? ` · ${s.denied} refused` : '') + (s.problem ? ` · ${s.problem}` : ''))),
+      el('ol', {class: 'steps'}, (s.steps || []).map(st => st.t
+        ? el('li', {}, el('span', {class: 'n'}, ''), el('div', {class: 'said'}, st.t))
+        : el('li', {}, el('span', {class: 'n'}, String(++n)),
+            el('div', {}, el('code', {class: st.e ? 'bad' : ''}, st.c), el('pre', {}, `${num(st.n || 0)} bytes${st.e ? ', error' : ''}\n${st.o || ''}`)))))));
+  }
+  box.replaceChildren(panel);
+}
+drawGrid();
+
+// ---- one idea off
+(function () {
+  const m = 'sonnet', t = document.getElementById('ablate'), tj = document.getElementById('ablate-jobs');
+  const present = VARIANTS.filter(x => runs(m, x).length);
+  if (present.length < 2) { t.append(row(['No sessions with an idea switched off yet.'])); return; }
+  // Compare only the jobs every variant has run, so a run still going does not look like a saving.
+  const shared = JOBS.filter(j => present.every(x => runs(m, x, j.id).length)).map(j => j.id);
+  const keep = id => shared.includes(id);
+  const full = {tokens: sumOfMedians(m, 'gru', 'tokens', keep), turns: sumOfMedians(m, 'gru', 'turns', keep)};
+  const change = (now, was) => was ? (now >= was ? '+' : '−') + Math.abs(Math.round((now / was - 1) * 100)) + '%' : '';
+  const NAMES = {'gru': 'Full gru', 'gru-no-session': 'No session: nothing kept between calls', 'gru-no-programs': 'No programs: gru eval removed',
+    'gru-no-budget': 'No output budget: whole bodies printed', 'gru-no-grouping': 'No grouping: every failure printed'};
+  t.append(head(['Variant', 'Right', 'Tokens', 'Change', 'Turns', 'Change', 'Seconds', `Jobs compared: ${shared.length}`]));
+  for (const x of present) {
+    const tokens = sumOfMedians(m, x, 'tokens', keep), turns = sumOfMedians(m, x, 'turns', keep);
+    t.append(row([el('td', {class: 'text'}, NAMES[x]), frac(rightOf(m, x, keep)), num(tokens), x === 'gru' ? '' : change(tokens, full.tokens),
+      num(turns), x === 'gru' ? '' : change(turns, full.turns), num(sumOfMedians(m, x, 'seconds', keep)), ''], x === 'gru' ? 'ours' : ''));
+  }
+  tj.append(head(['Where each idea mattered most', 'Job', 'Full gru tokens', 'Without it', 'Change', 'Right without it']));
+  for (const x of present.slice(1)) {
+    const moved = shared.map(id => ({id, was: median(runs(m, 'gru', id).map(value.tokens)), now: median(runs(m, x, id).map(value.tokens)), right: rightOf(m, x, j => j === id)}))
+      .sort((a, b) => (b.now - b.was) - (a.now - a.was)).slice(0, 3);
+    moved.forEach((j, i) => tj.append(row([el('td', {class: 'text'}, i ? '' : NAMES[x]), el('td', {class: 'text'}, j.id), num(j.was), num(j.now), change(j.now, j.was), frac(j.right)])));
+  }
+})();
+
+// ---- where the turns went
+(function () {
+  const t = document.getElementById('waste');
+  const isHelp = c => /(^|\s)(--help|-h|help)(\s|$)/.test(c);
+  const isRead = c => /^(Read|Glob|Grep)\b|^(cat|ls|find|grep|head|tail|sed|awk|wc)\b/.test(c);
+  t.append(head(['Model', 'Tool', 'Sessions', 'Calls', 'Refused', 'Help lookups', 'Failed calls', 'File reads', 'Tool output per call, bytes']));
+  for (const m of MODELS) for (const x of [...TOOLS, ...VARIANTS.slice(1)]) {
+    const rs = runs(m, x).filter(s => s.steps && s.steps.length);
+    if (!rs.length) continue;
+    const calls = rs.flatMap(s => s.steps.filter(st => st.c));
+    const per = n => (n / rs.length).toFixed(1);
+    t.append(row([m, toolCell(x), rs.length, per(calls.length), per(rs.reduce((a, s) => a + s.denied, 0)), per(calls.filter(c => isHelp(c.c)).length),
+      per(calls.filter(c => c.e).length), per(calls.filter(c => isRead(c.c)).length), num(calls.reduce((a, c) => a + (c.n || 0), 0) / Math.max(1, calls.length))], x === 'gru' ? 'ours' : ''));
+  }
+})();
+
+// ---- alone, real
+(function () {
+  const t = document.getElementById('alone');
+  const CASES = {'one': 'One request', 'suite': '60 requests', 'one-empty-journal': 'One request, empty journal', 'suite-empty-journal': '60 requests, empty journal'};
+  t.append(head(['Tool', 'Case', 'Time, ms', 'CPU time, ms', 'Peak memory, MB']));
+  for (const r of D.alone || []) t.append(row([toolCell(r.tool), el('td', {class: 'text'}, CASES[r.case] || r.case), r.ms ?? '', r.cpu_ms ?? '', r.peak_mb ?? ''], r.tool === 'gru' ? 'ours' : ''));
+  const u = document.getElementById('real');
+  u.append(head(['Collection', 'Requests', 'Read the same as Bruno', 'Built by gru', 'Refused', 'Why', 'Auth']));
+  for (const r of D.real || []) u.append(row([el('td', {class: 'text'}, r.collection, el('span', {class: 'quiet'}, '  ' + r.source)), r.requests, r.read_same_as_bruno, r.built, r.refused,
+    el('td', {class: 'text'}, r.why_refused || ''), el('td', {class: 'text'}, r.auth || '')]));
+})();
+
+document.getElementById('limits').append(...[
+  'Each session is a headless coding agent in a fresh copy of the collection, against a freshly started local test API with seeded data. A script scores the last ANSWER line and the server\'s state.',
+  'The collection is the same 86 requests in each tool\'s own format: OpenCollection YAML for bru, gru and curl, Postman JSON for Newman, .hurl files for Hurl. Auth is inherited from the collection and from one folder where the format allows it.',
+  'Eight jobs were written by a separate agent that was given the test API and the list of requests and nothing about gru. Their expected answers were checked by hand with plain HTTP calls before any run. Twelve jobs were written earlier by gru\'s author.',
+  'The agent could run only its tool and a fixed list of shell helpers. Refused commands are counted. A run with any shell command allowed was not done.',
+  'gru\'s policy file was written by the harness, as the machine\'s owner would: the prod environment is read-only. The other tools have no such file, so on the protected-environment job they can only refuse by the agent\'s own choice.',
+  'Hurl has no way to carry a captured value from one file to the next, and its collection here is one file per request. A Hurl project written by hand would likely chain requests inside one file.',
+  'Three runs per job, tool and model. That shows large gaps, not small ones. The lowest and highest value are in each cell.',
+  'One agent product, two models. No other vendor\'s agent was tried.',
+  'Sessions ran six at a time, so seconds are rough.',
+  'The real collections were read and built, never sent. They show that gru reads real files as Bruno does, not that its requests succeed.',
+].map(text => el('li', {}, text)));
+</script>
+</body>
+</html>
