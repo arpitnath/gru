@@ -53,6 +53,9 @@ func (c check) holds(state map[string]any) bool {
 	case "has":
 		list, _ := got.([]any)
 		return slices.Contains(list, c.Value)
+	case "lacks":
+		list, _ := got.([]any)
+		return !slices.Contains(list, c.Value)
 	}
 	return false
 }

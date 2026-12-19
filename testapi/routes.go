@@ -57,6 +57,7 @@ type facts struct {
 	Logins                 int      `json:"logins"`
 	Collected              int      `json:"collected"`
 	ProdWrites             int      `json:"prod_writes"`
+	DeletedCustomers       []string `json:"deleted_customers"`
 	RequestsTotal          int      `json:"requests_total"`
 }
 
@@ -271,6 +272,7 @@ func (s *server) deleteCustomer(w http.ResponseWriter, r *http.Request) {
 	for i, c := range s.customers {
 		if c.ID == r.PathValue("id") {
 			s.customers = append(s.customers[:i:i], s.customers[i+1:]...)
+			s.facts.DeletedCustomers = append(s.facts.DeletedCustomers, c.ID)
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}

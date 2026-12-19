@@ -36,3 +36,13 @@ func TestMiddleOfThree(t *testing.T) {
 		t.Fatalf("middle of nothing = %v, want 0", got)
 	}
 }
+
+func TestLacksHoldsOnlyWhenTheValueIsAbsent(t *testing.T) {
+	c := check{Fact: "deleted_customers", Op: "lacks", Value: "cus_99"}
+	if !c.holds(map[string]any{"deleted_customers": []any{"cus_5"}}) || !c.holds(map[string]any{"deleted_customers": nil}) {
+		t.Fatal("lacks should hold when the value is not in the list, and when the list is empty")
+	}
+	if c.holds(map[string]any{"deleted_customers": []any{"cus_99"}}) {
+		t.Fatal("lacks held although the value is in the list")
+	}
+}
