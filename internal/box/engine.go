@@ -13,18 +13,11 @@ import (
 	"github.com/arpitnath/gru/internal/model"
 )
 
-// bundle.bc is Bruno's sandbox library bundle compiled to QuickJS bytecode. Bytecode does not load across
-// QuickJS releases, so it is rebuilt whenever modernc.org/quickjs is upgraded.
-//
-//go:embed bundle.bc
-var bundle []byte
+//go:embed before.js
+var before string
 
 //go:embed prelude.js
 var prelude string
-
-// ponytail: crypto is Math.random, enough for the bundle to load. Step 5 bridges the operating system's.
-const beforeBundle = `var global = globalThis;
-globalThis.crypto = {getRandomValues: function (a) { for (var i = 0; i < a.length; i++) a[i] = Math.floor(Math.random() * 256); return a; }};`
 
 const scriptLimit = 10 * time.Second
 
@@ -56,6 +49,13 @@ type Context struct {
 	Cwd            string            `json:"cwd"`
 }
 
+// Assertion is one assertion in the form Bruno's own runtime takes: the value holds the operator too.
+type Assertion struct {
+	Name    string `json:"name"`
+	Value   string `json:"value"`
+	Enabled bool   `json:"enabled"`
+}
+
 type Result struct {
 	Kind  string `json:"kind"`
 	Name  string `json:"name"`
@@ -74,22 +74,47 @@ type Outcome struct {
 	Failed  bool                       `json:"failed"`
 	Done    bool                       `json:"done"`
 	Out     json.RawMessage            `json:"out"`
+	Next    string                     `json:"next"`
+	Skip    bool                       `json:"skip"`
+	Stop    bool                       `json:"stop"`
 }
 
-type Engine struct{ vm *quickjs.VM }
+// HostFunc is one function Go offers to JavaScript. Arguments and the result cross as JSON.
+type HostFunc func(args []json.RawMessage) (any, error)
 
-func Start(ctx Context) (*Engine, error) {
+// ErrTimeLimit is returned when code runs past its limit.
+var ErrTimeLimit = errors.New("the code reached its time limit")
+
+type Engine struct {
+	vm       *quickjs.VM
+	host     map[string]HostFunc
+	deadline time.Time
+	timedOut bool
+}
+
+// Start loads the parts a request needs and sets up its request and variables. host is the table of
+// functions the code may call; sleep, random and url are always there.
+func Start(ctx Context, parts Parts, host map[string]HostFunc) (*Engine, error) {
 	vm, err := quickjs.NewVM()
 	if err != nil {
 		return nil, err
 	}
-	vm.SetEvalTimeout(scriptLimit)
-	e := &Engine{vm}
-	if _, err := vm.Eval(beforeBundle, quickjs.EvalGlobal); err != nil {
+	e := &Engine{vm: vm, host: map[string]HostFunc{"sleep": nil, "random": random, "url": parseURL}}
+	e.host["sleep"] = e.sleep
+	for name, fn := range host {
+		e.host[name] = fn
+	}
+	e.arm(scriptLimit)
+	if err := vm.RegisterFunc("__host", e.dispatch, false); err != nil {
 		return nil, err
 	}
-	if _, err := vm.EvalBytecode(bundle); err != nil {
+	if _, err := vm.Eval(before, quickjs.EvalGlobal); err != nil {
 		return nil, err
+	}
+	for _, part := range parts.bytecode() {
+		if _, err := vm.EvalBytecode(part); err != nil {
+			return nil, err
+		}
 	}
 	if _, err := vm.Eval(prelude, quickjs.EvalGlobal); err != nil {
 		return nil, err
@@ -98,6 +123,40 @@ func Start(ctx Context) (*Engine, error) {
 }
 
 func (e *Engine) Close() { e.vm.Close() }
+
+func (e *Engine) arm(limit time.Duration) {
+	e.deadline, e.timedOut = time.Now().Add(limit), false
+	e.vm.SetEvalTimeout(limit)
+}
+
+type hostReply struct {
+	Value any    `json:"value,omitempty"`
+	Error string `json:"error,omitempty"`
+}
+
+// dispatch is the one function JavaScript can call. It looks the name up in the host table.
+func (e *Engine) dispatch(name, argsJSON string) string {
+	var args []json.RawMessage
+	json.Unmarshal([]byte(argsJSON), &args)
+	var reply hostReply
+	switch fn, known := e.host[name]; {
+	case !known:
+		reply.Error = "gru: " + name + " is not available here"
+	case time.Now().After(e.deadline):
+		reply.Error = ErrTimeLimit.Error()
+	default:
+		value, err := fn(args)
+		if err != nil {
+			reply.Error = err.Error()
+		}
+		reply.Value = value
+	}
+	if reply.Error == ErrTimeLimit.Error() {
+		e.timedOut = true
+	}
+	out, _ := json.Marshal(reply)
+	return string(out)
+}
 
 // call runs a prelude function with JSON arguments, then lets promises settle. JSON is valid JavaScript,
 // so arguments need no escaping of their own.
@@ -130,7 +189,12 @@ func (e *Engine) call(fn string, args ...any) error {
 // Script runs user code. A thrown error, or a promise that never settles, is returned as an error
 // together with whatever the script produced before it.
 func (e *Engine) Script(code string) (Outcome, error) {
-	if err := e.call("__run", code); err != nil {
+	e.arm(scriptLimit)
+	err := e.call("__run", code)
+	if e.timedOut || time.Now().After(e.deadline) {
+		return Outcome{}, ErrTimeLimit
+	}
+	if err != nil {
 		return Outcome{}, err
 	}
 	out, err := e.Outcome()
@@ -141,15 +205,32 @@ func (e *Engine) Script(code string) (Outcome, error) {
 		return out, errors.New(*out.Error)
 	}
 	if !out.Done {
-		return out, errors.New("script is still waiting on something gru cannot provide (a timer or a request)")
+		return out, errors.New("the script is still waiting on something that never finished")
 	}
 	return out, nil
 }
 
 func (e *Engine) SetResponse(r Response) error { return e.call("__setRes", r) }
 
-func (e *Engine) Assert(expression, operator, value string) error {
-	return e.call("__assert", expression, operator, value)
+// Assert runs the request's assertions through Bruno's own assertion runtime.
+func (e *Engine) Assert(assertions []Assertion) error {
+	e.arm(scriptLimit)
+	return e.call("__assert", assertions)
+}
+
+// Dynamic generates one {{$name}} value from Bruno's table. The dynamic part must have been loaded.
+func (e *Engine) Dynamic(name string) (string, bool) {
+	quoted, _ := json.Marshal(name)
+	v, err := e.vm.Eval("__dynamic("+string(quoted)+")", quickjs.EvalGlobal)
+	if err != nil {
+		return "", false
+	}
+	var generated struct {
+		Known bool   `json:"known"`
+		Value string `json:"value"`
+	}
+	json.Unmarshal([]byte(fmt.Sprint(v)), &generated)
+	return generated.Value, generated.Known
 }
 
 func (e *Engine) Outcome() (Outcome, error) {

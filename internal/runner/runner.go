@@ -107,7 +107,11 @@ type work struct {
 
 type step func(*Runner, *work) *model.Problem
 
-var life = []step{merge, startBox, beforeScripts, resolve, pass, send, afterResponse}
+// life is the steps of one request, in order. A script may make a request of its own, which goes through the
+// same steps, so this is a function and not a variable that would refer to itself.
+func life() []step {
+	return []step{merge, startBox, beforeScripts, resolve, pass, send, afterResponse}
+}
 
 // Run runs a saved request by its path in the collection.
 func (r *Runner) Run(path string) Result {
@@ -131,7 +135,7 @@ func (r *Runner) Explain(path string) (model.Sent, resolver.Report, error) {
 		return model.Sent{}, resolver.Report{}, err
 	}
 	w := &work{request: request, folders: folders, dry: true}
-	for _, s := range life {
+	for _, s := range life() {
 		if p := s(r, w); p != nil {
 			return model.Sent{}, w.result.Report, p
 		}
@@ -145,7 +149,7 @@ func (r *Runner) execute(w *work) Result {
 	before := slices.Collect(maps.Keys(r.runtime))
 	noted := len(r.changes.Created)
 
-	for _, s := range life {
+	for _, s := range life() {
 		if ex.Problem = s(r, w); ex.Problem != nil {
 			break
 		}
@@ -192,14 +196,26 @@ func merge(r *Runner, w *work) *model.Problem {
 	return nil
 }
 
+// usesDynamic reports whether the request has a {{$dynamic}} variable anywhere.
+func usesDynamic(plan *model.Plan) bool {
+	for _, field := range resolver.Fields(plan) {
+		if strings.Contains(*field, "{{$") {
+			return true
+		}
+	}
+	return false
+}
+
 func startBox(r *Runner, w *work) *model.Problem {
-	if w.dry || !w.plan.NeedsBox() {
+	dynamic := usesDynamic(&w.plan)
+	if w.dry || !(w.plan.NeedsBox() || dynamic) {
 		return nil
 	}
+	scripts := slices.Concat(w.plan.Before, w.plan.After, w.plan.Tests)
 	engine, err := box.Start(box.Context{
 		Vars: r.asScriptsSee(w.plan.Scopes), Req: boxRequest(w.plan), ProcessEnv: r.processEnvironment(),
 		EnvName: r.envName, CollectionName: r.collection.Name, Cwd: r.ws.Root,
-	})
+	}, box.Parts{Libs: box.UsesLibraries(scripts...), Dynamic: dynamic}, map[string]box.HostFunc{"send": r.hostSend(nil)})
 	if err != nil {
 		return model.Problemf(model.Refused, "the script engine did not start: %v", err)
 	}
@@ -271,7 +287,11 @@ func beforeScripts(r *Runner, w *work) *model.Problem {
 
 func resolve(r *Runner, w *work) *model.Problem {
 	var problem *model.Problem
-	w.hidden, w.result.Report, problem = resolver.Fill(&w.plan, r.filling)
+	filling := r.filling
+	if w.engine != nil {
+		filling.Dynamic = w.engine.Dynamic
+	}
+	w.hidden, w.result.Report, problem = resolver.Fill(&w.plan, filling)
 	w.result.Exchange.Unresolved = w.result.Report.Unresolved
 	if problem != nil {
 		problem.Message = w.plan.Path + ": " + problem.Message
@@ -339,11 +359,12 @@ func afterResponse(r *Runner, w *work) *model.Problem {
 	if _, problem := r.scripts(w, "after-response", w.plan.After); problem != nil {
 		return problem
 	}
+	var assertions []box.Assertion
 	for _, a := range w.plan.Assertions {
-		if a.Disabled {
-			continue
-		}
-		if err := w.engine.Assert(a.Expression, a.Operator, a.Value); err != nil {
+		assertions = append(assertions, box.Assertion{Name: a.Expression, Value: strings.TrimSpace(a.Operator + " " + a.Value), Enabled: !a.Disabled})
+	}
+	if len(assertions) > 0 {
+		if err := w.engine.Assert(assertions); err != nil {
 			return model.Problemf(model.Refused, "assertion error in %s: %v", w.plan.Path, err)
 		}
 	}

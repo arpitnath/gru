@@ -88,7 +88,7 @@ func TestInlineCheck(t *testing.T) {
 		t.Fatalf("passing checks: exit %d, %q", code, out)
 	}
 	out, code := c.run("run", "users/get", "-e", "local", "-x", "res.body.total eq 5")
-	if code != 1 || !strings.Contains(out, "FAIL") || !strings.Contains(out, "got 2") {
+	if code != 1 || !strings.Contains(out, "FAIL") || !strings.Contains(out, "expected 2 to equal 5") {
 		t.Fatalf("failing check: exit %d, %q", code, out)
 	}
 	if _, code := c.run("run", "users/get", "-e", "local", "-x", "nonsense"); code != 2 {

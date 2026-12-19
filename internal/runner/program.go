@@ -73,17 +73,7 @@ func (r *Runner) Program(code string, limit time.Duration) ProgramResult {
 			}
 			return finished(r.Run(path))
 		},
-		"send": func(args []json.RawMessage) (any, error) {
-			var method, url string
-			var options struct {
-				Headers map[string]string `json:"headers"`
-				Body    json.RawMessage   `json:"body"`
-			}
-			if err := decode(args, &method, &url, &options); err != nil {
-				return nil, err
-			}
-			return finished(r.Send(adHoc(method, url, options.Headers, options.Body)))
-		},
+		"send": r.hostSend(finished),
 		"exchange": func(args []json.RawMessage) (any, error) {
 			var id string
 			if err := decode(args, &id); err != nil {
@@ -102,7 +92,7 @@ func (r *Runner) Program(code string, limit time.Duration) ProgramResult {
 		},
 	}
 
-	engine, err := box.Start(box.Context{Vars: model.Scopes{Runtime: map[string]any{}, Environment: map[string]any{}}, Req: box.Request{Headers: map[string]string{}}})
+	engine, err := box.Start(box.Context{Vars: model.Scopes{Runtime: map[string]any{}, Environment: map[string]any{}}, Req: box.Request{Headers: map[string]string{}}}, box.Parts{}, host)
 	if err != nil {
 		result.Problem = model.Problemf(model.Refused, "the script engine did not start: %v", err)
 		return result
@@ -111,7 +101,7 @@ func (r *Runner) Program(code string, limit time.Duration) ProgramResult {
 	r.boxStarts++
 
 	var failed box.Failed
-	result.Value, result.Logs, err = engine.Program(code, host, limit)
+	result.Value, result.Logs, err = engine.Program(code, limit)
 	for i, l := range result.Logs {
 		result.Logs[i] = r.vault.Mask(l)
 	}
@@ -158,4 +148,28 @@ func adHoc(method, url string, headers map[string]string, body json.RawMessage) 
 		item.Body = model.Body{Type: "json", Text: string(body)}
 	}
 	return item
+}
+
+// hostSend is the function behind send() in a program and bru.sendRequest in a script: an ad hoc request
+// that takes the same steps as any other, so the Gate sees it and it is recorded.
+func (r *Runner) hostSend(finished func(Result) (any, error)) box.HostFunc {
+	if finished == nil {
+		finished = func(res Result) (any, error) {
+			if res.Exchange.State != model.Completed {
+				return nil, res.Exchange.Problem
+			}
+			return see(res.Exchange, res.Body), nil
+		}
+	}
+	return func(args []json.RawMessage) (any, error) {
+		var method, url string
+		var options struct {
+			Headers map[string]string `json:"headers"`
+			Body    json.RawMessage   `json:"body"`
+		}
+		if err := decode(args, &method, &url, &options); err != nil {
+			return nil, err
+		}
+		return finished(r.Send(adHoc(method, url, options.Headers, options.Body)))
+	}
 }

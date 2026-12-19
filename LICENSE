@@ -28,6 +28,15 @@ demo/ (except demo/try/) is copied from the open-source Bruno repository
 (https://github.com/usebruno/bruno), MIT License,
 Copyright (c) 2022 Anoop M D, Anusree P S and Contributors.
 
-gru/bundle.bc is a compiled bundle of these open-source libraries, each under
-its own license: chai, moment, ajv, ajv-formats, crypto-js, tv4, buffer, atob,
-btoa.
+internal/box/parts/bruno.bc is compiled from the open-source Bruno repository's script classes, assertion
+runtime and test-result code (packages/bruno-js, packages/bruno-common, packages/bruno-query), MIT License,
+Copyright (c) 2022 Anoop M D, Anusree P S and Contributors, at the commit named in
+internal/box/parts/BRUNO_COMMIT, together with the open-source libraries they use: chai, chai-string, ajv,
+ajv-formats, lodash, lodash-es, json-query, xml-formatter, nanoid, buffer.
+
+internal/box/parts/libs.bc is a compiled bundle of these open-source libraries, each under its own license:
+chai, moment, ajv, ajv-formats, crypto-js, tv4, buffer, atob, btoa.
+
+internal/box/parts/dynamic.bc is a compiled copy of @faker-js/faker (English locale), MIT License.
+
+testapi/ writes a collection in Bruno's OpenCollection format; its content is this project's own.

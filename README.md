@@ -43,18 +43,19 @@ One Mac, local server, measured with hyperfine.
 
 | Case | gru | bru |
 |---|---|---|
-| One plain request | 4 ms | 417 ms |
-| Two requests with scripts, tests and assertions | 18 ms | 593 ms |
+| One plain request | 3 ms | 417 ms |
+| One request with an assertion, run by Bruno's own assertion code | 10 ms | 510 ms |
 
 ## Not supported
 
-`.bru` files, GraphQL, multipart and file bodies, OAuth, sessions between calls, reports,
-and most of the `bru.*` script API. Unsupported requests are refused, not sent differently.
+`.bru` files, GraphQL, multipart and file bodies, OAuth, NTLM, digest, cookies from scripts, reports.
+Unsupported requests are refused, not sent differently.
 
 ## Layout
 
 - `cmd/gru/` the command line: the only code that prints or exits
-- `internal/` one package per job: `workspace`, `resolver`, `box`, `transport`, `journal`, `runner`, `model`
+- `internal/` one package per job: `workspace`, `resolver`, `box`, `transport`, `gate`, `session`, `journal`, `runner`, `model`
+- `js/` the sources of the script engine's parts and `build.sh`, which builds them from Bruno's open-source code
 - `testapi/` a local API with seeded data
 - `evals/` jobs and a runner that compare tools on the same tasks
 - `demo/` a sample collection
