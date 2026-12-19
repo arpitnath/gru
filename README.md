@@ -48,6 +48,25 @@ One Mac, local server, measured with hyperfine.
 | One plain request | 3 ms | 417 ms |
 | One request with an assertion, run by Bruno's own assertion code | 10 ms | 510 ms |
 
+## With an agent
+
+Twelve jobs given to a headless agent with each tool, on a local test API (`evals/`). Three runs per job on
+Haiku and Sonnet, one on Opus. Tokens are summed over the jobs.
+
+| Model | Tool | Right | Tokens | Turns |
+|---|---|---|---|---|
+| Haiku | curl | 32/36 | 2,073,270 | 157 |
+| Haiku | bru | 32/36 | 1,577,445 | 120 |
+| Haiku | gru | 36/36 | 1,109,397 | 79 |
+| Sonnet | curl | 32/36 | 1,206,414 | 111 |
+| Sonnet | bru | 28/36 | 1,180,818 | 109 |
+| Sonnet | gru | 36/36 | 695,078 | 65 |
+| Opus | curl | 10/12 | 1,496,275 | 125 |
+| Opus | bru | 11/12 | 1,265,804 | 104 |
+| Opus | gru | 12/12 | 839,012 | 68 |
+
+The jobs and gru have the same author, and the sample is small. Run them yourself: `go run ./evals -tools curl,bru,gru`.
+
 ## Not supported
 
 `.bru` files, GraphQL, multipart and file bodies, OAuth2 flows other than client credentials, OAuth1, NTLM,
