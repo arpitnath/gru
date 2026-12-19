@@ -249,7 +249,7 @@ func (r runner) session(j job, toolName string, t tool, model string, rep int) r
 }
 
 func (r runner) agentArgs(j job, t tool, model string) []string {
-	prompt := strings.Join([]string{prefaces[t.format] + " " + situation, t.instruction, j.Prompt, closing}, "\n\n")
+	prompt := strings.Join([]string{prefaces[t.format] + " " + situation + t.note, t.instruction, j.Prompt, closing}, "\n\n")
 	allowed := []string{"Read", "Glob", "Grep", "Write", "Edit"}
 	if r.fullBash {
 		allowed = append(allowed, "Bash")

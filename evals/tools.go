@@ -21,6 +21,8 @@ type tool struct {
 	// help are the argument lists whose output is everything the agent is told about the tool.
 	help        [][]string
 	instruction string
+	// note is added to what the agent is told about its surroundings.
+	note string
 }
 
 var (
@@ -52,7 +54,9 @@ func (r *runner) prepare(names []string, tmp string) (map[string]tool, error) {
 		}
 	}
 	known := map[string]tool{
-		"curl":   {command: "curl", format: "yaml", run: []string{"curl"}, help: [][]string{{"--help"}}},
+		// curl has no file of its own for secrets, and the test agent may not run a command that holds a shell
+		// variable. Without this note curl cannot authenticate at all, which measures the rule and not curl.
+		"curl":   {command: "curl", format: "yaml", run: []string{"curl"}, help: [][]string{{"--help"}}, note: " Both are also in the file .env in this folder."},
 		"bru":    {command: "bru", format: "yaml", run: []string{"node", filepath.Join(r.brunoDir, "packages/bruno-cli/bin/bru.js")}, help: [][]string{{"--help"}, {"run", "--help"}}},
 		"newman": {command: "newman", format: "postman", run: []string{"node", r.newman}, help: [][]string{{"--help"}, {"run", "--help"}}},
 		"hurl":   {command: "hurl", format: "hurl", run: []string{r.hurl}, help: [][]string{{"--help"}}},
