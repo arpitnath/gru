@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/arpitnath/gru/internal/journal"
 	"github.com/arpitnath/gru/internal/model"
 	"github.com/arpitnath/gru/internal/resolver"
+	"github.com/arpitnath/gru/internal/session"
 	"github.com/arpitnath/gru/internal/transport"
 	"github.com/arpitnath/gru/internal/workspace"
 )
@@ -27,6 +29,10 @@ type Options struct {
 	ExpandRuntime bool
 	// PolicyPath is the human-owned policy file. Empty means there is none.
 	PolicyPath string
+	// Session names the stored state to use. Empty means the collection's default one.
+	Session string
+	// Fresh ignores what is stored, for this call.
+	Fresh bool
 }
 
 type Runner struct {
@@ -42,6 +48,13 @@ type Runner struct {
 	checks      []model.Assertion
 	filling     resolver.Options
 	boxStarts   int
+
+	store   *session.Store
+	loaded  map[string]any
+	overlay map[string]any
+	changes session.Changes
+	// Warning is something about the session the caller should be told, such as a damaged file set aside.
+	Warning string
 }
 
 // Result is one exchange with the parts that are not stored in its record.
@@ -60,6 +73,7 @@ func New(ws *workspace.Workspace, j *journal.Journal, opt Options) (*Runner, err
 	r := &Runner{ws: ws, journal: j, client: transport.New(g), gate: g, vault: vault,
 		envName: opt.Environment, runtime: map[string]any{}, checks: opt.Checks,
 		filling: resolver.Options{ExpandRuntime: opt.ExpandRuntime, Secret: vault.Value, Remember: vault.Remember}}
+	r.open(opt)
 	maps.Copy(r.runtime, opt.Variables)
 	if opt.Insecure {
 		r.client.Insecure()
@@ -129,6 +143,7 @@ func (r *Runner) execute(w *work) Result {
 	ex := &w.result.Exchange
 	ex.Path, ex.FileHash, ex.Environment, ex.State = w.request.Path, w.request.Hash, r.envName, model.NotSent
 	before := slices.Collect(maps.Keys(r.runtime))
+	noted := len(r.changes.Created)
 
 	for _, s := range life {
 		if ex.Problem = s(r, w); ex.Problem != nil {
@@ -148,6 +163,9 @@ func (r *Runner) execute(w *work) Result {
 	}
 	slices.Sort(ex.Set)
 	w.result.NotRecorded = r.journal.Write(ex, w.result.Body)
+	for i := noted; i < len(r.changes.Created); i++ {
+		r.changes.Created[i].Exchange = ex.ID
+	}
 	if len(w.result.Body) > 0 && w.result.NotRecorded == nil {
 		w.result.SameAs, _ = r.journal.SameBody(ex.Path, ex.Environment, ex.Response.BodyHash, ex.ID)
 	}
@@ -166,6 +184,7 @@ func merge(r *Runner, w *work) *model.Problem {
 		return model.Problemf(model.Refused, "%s is a %s request, which gru does not support yet", w.request.Path, t)
 	}
 	w.plan = resolver.Merge(r.collection, w.folders, w.request, r.environment, r.runtime)
+	maps.Copy(w.plan.Scopes.Environment, r.overlay)
 	w.plan.Assertions = append(slices.Clone(w.plan.Assertions), r.checks...)
 	if w.request.Path != adHocPath {
 		w.home = resolver.Home(w.plan)
@@ -212,9 +231,12 @@ func (r *Runner) absorb(w *work, out box.Outcome) {
 		maps.Copy(r.runtime, model.Values(out.Runtime))
 	}
 	for name, value := range model.Values(out.Env) {
-		if !w.plan.Scopes.Secret[name] {
-			w.plan.Scopes.Environment[name] = value
+		if w.plan.Scopes.Secret[name] || reflect.DeepEqual(w.plan.Scopes.Environment[name], value) {
+			continue
 		}
+		w.plan.Scopes.Environment[name] = value
+		r.overlay[name] = value
+		r.changed(name, value)
 	}
 }
 
@@ -283,6 +305,7 @@ func send(r *Runner, w *work) *model.Problem {
 		return problem
 	}
 	ex.State, ex.Millis = model.Completed, reply.Millis
+	r.keep(req, reply, ex)
 	ex.Response = model.Response{Status: reply.Status, StatusText: reply.StatusText, Headers: reply.Headers, ContentType: contentType(reply.Headers)}
 	w.result.Body = reply.Body
 	return nil

@@ -19,6 +19,22 @@ type fixture struct {
 	runner  *Runner
 	journal *journal.Journal
 	hits    *atomic.Int32
+	root    string
+}
+
+// again is a second gru call in the same collection.
+func (f fixture) again(t *testing.T, opt Options) *Runner {
+	t.Helper()
+	ws, err := workspace.Open(f.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opt.Environment = "local"
+	r, err := New(ws, journal.Open(f.root), opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
 }
 
 func request(method, path, extra string) string {
@@ -53,7 +69,7 @@ func setup(t *testing.T, files map[string]string, handler http.HandlerFunc) fixt
 	if err != nil {
 		t.Fatal(err)
 	}
-	return fixture{r, j, hits}
+	return fixture{r, j, hits, root}
 }
 
 func ok(w http.ResponseWriter, r *http.Request) {

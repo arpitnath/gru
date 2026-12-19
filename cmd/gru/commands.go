@@ -9,11 +9,13 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/arpitnath/gru/internal/gate"
 	"github.com/arpitnath/gru/internal/journal"
 	"github.com/arpitnath/gru/internal/model"
 	"github.com/arpitnath/gru/internal/runner"
+	"github.com/arpitnath/gru/internal/session"
 	"github.com/arpitnath/gru/internal/workspace"
 )
 
@@ -25,8 +27,8 @@ func (s silent) Error() string { return "exit " + strconv.Itoa(int(s)) }
 type command func(o options, stdin io.Reader, v *view) error
 
 var commands = map[string]command{
-	"find": find, "explain": explain, "log": logRecent, "head": head, "body": body, "diff": diff,
-	"run": runRequests, "send": send, "eval": eval,
+	"find": find, "explain": explain, "log": logRecent, "head": head, "body": body, "diff": diff, "state": state,
+	"run": runRequests, "send": send, "eval": eval, "reset": reset,
 }
 
 func exchangeID(arg string) (int, error) {
@@ -68,7 +70,7 @@ func newRunner(o options, needCollection bool) (*runner.Runner, *workspace.Works
 			return nil, nil, err
 		}
 	}
-	r, err := runner.New(ws, journal.Open(ws.Root), runner.Options{Environment: o.env, Variables: o.variables, Checks: o.checks, Insecure: o.insecure, ExpandRuntime: o.expand, PolicyPath: o.policy})
+	r, err := runner.New(ws, journal.Open(ws.Root), runner.Options{Environment: o.env, Variables: o.variables, Checks: o.checks, Insecure: o.insecure, ExpandRuntime: o.expand, PolicyPath: o.policy, Session: o.session, Fresh: o.fresh})
 	return r, ws, err
 }
 
@@ -147,6 +149,7 @@ func runRequests(o options, _ io.Reader, v *view) error {
 		results = append(results, r.Run(path))
 	}
 	v.mask = r.Mask
+	v.saved(r)
 	return v.results(results)
 }
 
@@ -178,6 +181,7 @@ func send(o options, stdin io.Reader, v *view) error {
 	}
 	result := r.Send(request)
 	v.mask = r.Mask
+	v.saved(r)
 	return v.results([]runner.Result{result})
 }
 
@@ -336,5 +340,39 @@ func eval(o options, stdin io.Reader, v *view) error {
 	}
 	result := r.Program(string(code), o.limit)
 	v.mask = r.Mask
+	v.saved(r)
 	return v.program(result)
+}
+
+func sessionName(o options) string {
+	if o.session != "" {
+		return o.session
+	}
+	return "default"
+}
+
+func state(o options, _ io.Reader, v *view) error {
+	ws, err := workspace.Open(o.dir)
+	if err != nil {
+		return err
+	}
+	v.mask = storedSecrets(ws.Root)
+	stored, err := session.Open(ws.Root, sessionName(o)).Load()
+	if err != nil {
+		v.line(err.Error())
+	}
+	v.state(sessionName(o), stored, time.Now())
+	return nil
+}
+
+func reset(o options, _ io.Reader, v *view) error {
+	ws, err := workspace.Open(o.dir)
+	if err != nil {
+		return err
+	}
+	if err := session.Open(ws.Root, sessionName(o)).Reset(); err != nil {
+		return model.Problemf(model.Refused, "the session could not be cleared: %v", err)
+	}
+	v.linef("session %s cleared", sessionName(o))
+	return nil
 }

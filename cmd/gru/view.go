@@ -5,13 +5,18 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
+	"regexp"
+	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/arpitnath/gru/internal/journal"
 	"github.com/arpitnath/gru/internal/model"
 	"github.com/arpitnath/gru/internal/resolver"
 	"github.com/arpitnath/gru/internal/runner"
+	"github.com/arpitnath/gru/internal/session"
 )
 
 const (
@@ -327,4 +332,67 @@ func (v *view) program(res runner.ProgramResult) error {
 		return silent(res.Problem.Class)
 	}
 	return nil
+}
+
+// saved closes the run's session and says so if it could not be kept, or if a damaged one was set aside.
+// It is called before the results are printed so the notes are never the lines that get dropped.
+func (v *view) saved(r *runner.Runner) {
+	if r.Warning != "" {
+		v.line("session: " + r.Warning)
+	}
+	if err := r.Close(); err != nil {
+		v.linef("session not saved, so the next call will not see this one's variables and cookies: %v", err)
+	}
+}
+
+var secretLooking = regexp.MustCompile(`(?i)token|secret|password|passwd|authorization|api[_-]?key|credential`)
+
+func shown(name string, value any) string {
+	if secretLooking.MatchString(name) {
+		return "***"
+	}
+	text, isText := value.(string)
+	if !isText {
+		raw, _ := json.Marshal(value)
+		text = string(raw)
+	}
+	if len(text) > 60 {
+		text = text[:60] + "…"
+	}
+	return text
+}
+
+// state prints what is kept between calls. A variable whose name looks like a credential shows as ***.
+func (v *view) state(name string, s session.Session, now time.Time) {
+	if s.Updated.IsZero() {
+		v.linef("session %s: nothing kept yet", name)
+		return
+	}
+	v.linef("session %s · environment %s · last used %s ago", name, s.Environment, now.Sub(s.Updated).Round(time.Second))
+	for _, key := range slices.Sorted(maps.Keys(s.Runtime)) {
+		v.linef("  %s = %s", key, shown(key, s.Runtime[key]))
+	}
+	for environment, variables := range s.Overlay {
+		for _, key := range slices.Sorted(maps.Keys(variables)) {
+			v.linef("  %s = %s  (set in %s by a script; the file is unchanged)", key, shown(key, variables[key]), environment)
+		}
+	}
+	if len(s.Cookies) > 0 {
+		hosts := map[string]int{}
+		for _, c := range s.Cookies {
+			hosts[c.Origin]++
+		}
+		for _, origin := range slices.Sorted(maps.Keys(hosts)) {
+			v.linef("  cookies: %d for %s", hosts[origin], origin)
+		}
+	}
+	const most = 10
+	for i, c := range s.Created {
+		if i >= len(s.Created)-most {
+			v.linef("  changed: %s %s  r%d", c.Method, c.URL, c.Exchange)
+		}
+	}
+	if extra := len(s.Created) - most; extra > 0 {
+		v.linef("  … and %d earlier changes", extra)
+	}
 }

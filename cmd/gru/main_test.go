@@ -216,3 +216,44 @@ func mustRead(t *testing.T, path string) []byte {
 	}
 	return raw
 }
+
+func TestStateShowsWhatIsKeptAndHidesCredentials(t *testing.T) {
+	c, _ := newCollection(t, func(w http.ResponseWriter, r *http.Request) {
+		http.SetCookie(w, &http.Cookie{Name: "sid", Value: "abc", Path: "/"})
+		fmt.Fprint(w, `{"ok":true}`)
+	})
+	if out, _ := c.run("state"); !strings.Contains(out, "nothing kept yet") {
+		t.Fatalf("empty state = %q", out)
+	}
+	c.run("send", "POST", "{{host}}/orders", "-e", "local", "-v", "customer_id=cus_7", "-v", "access_token=tok_secret_value")
+	out, code := c.run("state")
+	for _, want := range []string{"customer_id = cus_7", "access_token = ***", "cookies: 1 for http://127.0.0.1", "changed: POST", "r1", "environment local"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("state is missing %q:\n%s", want, out)
+		}
+	}
+	if code != 0 || strings.Contains(out, "tok_secret_value") {
+		t.Fatalf("exit %d, or a credential was shown: %s", code, out)
+	}
+	if out, _ := c.run("reset"); !strings.Contains(out, "cleared") {
+		t.Fatalf("reset = %q", out)
+	}
+	if out, _ := c.run("state"); !strings.Contains(out, "nothing kept yet") {
+		t.Fatalf("state after reset = %q", out)
+	}
+}
+
+func TestAVariableSetInOneCallIsThereInTheNext(t *testing.T) {
+	c, _ := newCollection(t, users(2))
+	addRequest(t, c, "by-id", getRequest("/users/{{id}}"))
+	c.run("run", "by-id", "-e", "local", "-v", "id=7")
+	if out, _ := c.run("explain", "by-id", "-e", "local"); !strings.Contains(out, "/users/7") {
+		t.Fatalf("the variable was not kept: %q", out)
+	}
+	if out, _ := c.run("explain", "by-id", "-e", "local", "--fresh"); !strings.Contains(out, "unresolved") {
+		t.Fatalf("--fresh used the kept variable: %q", out)
+	}
+	if out, _ := c.run("explain", "by-id", "-e", "local", "-s", "other"); !strings.Contains(out, "unresolved") {
+		t.Fatalf("another session saw the default one's variable: %q", out)
+	}
+}

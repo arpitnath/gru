@@ -23,18 +23,22 @@ Look (no network, nothing changed)
   gru head <id>                status and headers of an exchange
   gru body [id] [-p path]      a stored response body, or one part of it (default: the last one)
   gru diff <id> [id]           what differs between two exchanges (one id: against the last passing one)
+  gru state                    what gru is keeping between calls: variables, cookies, what was created
 
 Act
   gru run <request|folder>...  send in order. Later requests see earlier variables and cookies
   gru send <METHOD> <url>      send an ad hoc request
   gru eval <file|->            run a program: JavaScript that calls requests and returns one value
+  gru reset                    forget what is kept between calls
 
   <request> is a path from the collection root, without extension: users/login
   <id> is an exchange id as printed, such as r7
 
 Flags
   -e <env>        environment, for every request in the call
-  -v k=v          set a variable for this call (repeatable)
+  -v k=v          set a variable (repeatable). Variables, cookies and what scripts set are kept for later calls
+  -s <name>       use a named session, apart from the default one
+  --fresh         ignore what is kept, for this call
   -p <path>       part of a body: items[0].id
   -x '<check>'    a check for this call, written as in a collection: -x 'res.status eq 200' (repeatable)
   -H 'k: v'       header (send)
@@ -85,6 +89,8 @@ type options struct {
 	expand    bool
 	limit     time.Duration
 	policy    string
+	session   string
+	fresh     bool
 }
 
 func parse(args []string) (options, error) {
@@ -108,6 +114,10 @@ func parse(args []string) (options, error) {
 			o.insecure = true
 		case "--expand-runtime":
 			o.expand = true
+		case "--fresh":
+			o.fresh = true
+		case "-s":
+			o.session, err = value()
 		case "-e":
 			o.env, err = value()
 		case "-p":

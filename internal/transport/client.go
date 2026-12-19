@@ -68,6 +68,7 @@ type Reply struct {
 	Body       []byte
 	Millis     int64
 	URL        string
+	Cookies    []*http.Cookie
 }
 
 func Timeout(plan model.Plan) time.Duration {
@@ -185,7 +186,7 @@ func (c *Client) Send(req *http.Request, environment string, secretHeaders []str
 	}
 	reply = Reply{
 		Status: res.StatusCode, StatusText: strings.TrimPrefix(res.Status, strconv.Itoa(res.StatusCode)+" "),
-		Body: raw, Millis: time.Since(start).Milliseconds(), URL: res.Request.URL.String(),
+		Body: raw, Millis: time.Since(start).Milliseconds(), URL: res.Request.URL.String(), Cookies: res.Cookies(),
 	}
 	names := make([]string, 0, len(res.Header))
 	for name := range res.Header {
@@ -196,6 +197,13 @@ func (c *Client) Send(req *http.Request, environment string, secretHeaders []str
 		reply.Headers = append(reply.Headers, model.Header{Name: strings.ToLower(name), Value: strings.Join(res.Header.Values(name), ", ")})
 	}
 	return reply, true, nil
+}
+
+// Restore puts cookies kept from an earlier call back into the jar.
+func (c *Client) Restore(origin string, cookies []*http.Cookie) {
+	if u, err := url.Parse(origin); err == nil {
+		c.http.Jar.SetCookies(u, cookies)
+	}
 }
 
 // Insecure turns off certificate checks for this client.

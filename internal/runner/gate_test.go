@@ -69,7 +69,7 @@ func guardedSetup(t *testing.T, policy string, files map[string]string, handler 
 	if err != nil {
 		t.Fatal(err)
 	}
-	g.fixture = fixture{r, j, hits}
+	g.fixture = fixture{r, j, hits, root}
 	return g
 }
 
