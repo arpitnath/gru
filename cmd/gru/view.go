@@ -16,6 +16,7 @@ import (
 const (
 	invocationBudget = 8000
 	noteReserve      = 200
+	briefBody        = 300
 )
 
 // view is the only code that writes to the caller. One invocation never prints more than invocationBudget
@@ -119,7 +120,8 @@ func (v *view) sent(s model.Sent, withBody bool) {
 	}
 }
 
-func (v *view) result(res runner.Result, withPath bool) {
+// result prints one exchange. brief keeps its body short, for a failure listed among many.
+func (v *view) result(res runner.Result, withPath, brief bool) {
 	for _, l := range res.Logs {
 		fmt.Fprintln(v.err, "log:", l)
 	}
@@ -132,7 +134,12 @@ func (v *view) result(res runner.Result, withPath bool) {
 	if res.SameAs != 0 {
 		v.linef("body: same as r%d", res.SameAs)
 	} else {
+		full := v.max
+		if brief {
+			v.max = min(v.max, briefBody)
+		}
 		v.body(res.Body, ex.ID, "")
+		v.max = full
 	}
 	passed := 0
 	for _, c := range ex.Checks {
@@ -193,7 +200,7 @@ func (v *view) results(all []runner.Result) error {
 		}
 		for _, res := range all {
 			if len(all) <= 3 || class(res) != 0 {
-				v.result(res, len(all) > 1)
+				v.result(res, len(all) > 1, len(all) > 3)
 			}
 		}
 	}
