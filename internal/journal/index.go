@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -28,6 +29,7 @@ type Line struct {
 	Millis      int64       `json:"millis"`
 	BodyHash    string      `json:"body_hash"`
 	Passed      bool        `json:"passed"`
+	Set         []string    `json:"set,omitempty"`
 }
 
 func lineOf(ex model.Exchange) Line {
@@ -38,7 +40,7 @@ func lineOf(ex model.Exchange) Line {
 	return Line{
 		ID: ex.ID, Time: ex.Time, Run: ex.Run, Path: ex.Path, Environment: ex.Environment,
 		Method: ex.Sent.Method, Host: host, Status: ex.Response.Status, State: ex.State,
-		Size: ex.Response.Size, Millis: ex.Millis, BodyHash: ex.Response.BodyHash, Passed: ex.Passed(),
+		Size: ex.Response.Size, Millis: ex.Millis, BodyHash: ex.Response.BodyHash, Passed: ex.Passed(), Set: ex.Set,
 	}
 }
 
@@ -140,4 +142,42 @@ func (j *Journal) SameBody(path, environment, bodyHash string, id int) (int, boo
 		}
 	}
 	return 0, false
+}
+
+// LastRun returns the exchanges of the newest gru call, oldest first.
+func (j *Journal) LastRun() []Line {
+	lines, _ := j.lines()
+	if len(lines) == 0 || lines[len(lines)-1].Run == 0 {
+		return nil
+	}
+	first := len(lines) - 1
+	for first > 0 && lines[first-1].Run == lines[first].Run {
+		first--
+	}
+	return lines[first:]
+}
+
+// Previous returns the newest exchange of a request in an environment with an id below before.
+func (j *Journal) Previous(path, environment string, before int) (Line, bool) {
+	lines, _ := j.lines()
+	for i := len(lines) - 1; i >= 0; i-- {
+		if l := lines[i]; l.ID < before && l.Path == path && l.Environment == environment {
+			return l, true
+		}
+	}
+	return Line{}, false
+}
+
+// Sets returns, for each request, the variable names it was seen to set.
+func (j *Journal) Sets() map[string][]string {
+	lines, _ := j.lines()
+	seen := map[string][]string{}
+	for _, l := range lines {
+		for _, name := range l.Set {
+			if !slices.Contains(seen[l.Path], name) {
+				seen[l.Path] = append(seen[l.Path], name)
+			}
+		}
+	}
+	return seen
 }

@@ -203,8 +203,8 @@ func class(res runner.Result) int {
 }
 
 // results prints the verdict first. A single result is printed in full; a flow of up to three shows each
-// one; a longer flow shows only the failures.
-func (v *view) results(all []runner.Result) error {
+// one; a longer flow shows its failures by cause, with the first failure of each cause in full.
+func (v *view) results(all []runner.Result, r *runner.Runner) error {
 	worst, failed := 0, 0
 	for _, res := range all {
 		c := class(res)
@@ -216,20 +216,52 @@ func (v *view) results(all []runner.Result) error {
 	switch {
 	case v.json:
 		v.machine(all, worst)
+	case len(all) > 3 && failed > 0:
+		v.triage(all, r.Triage(all), failed)
 	default:
 		if len(all) > 1 {
 			v.linef("%d run, %d ok, %d failed", len(all), len(all)-failed, failed)
 		}
 		for _, res := range all {
-			if len(all) <= 3 || class(res) != 0 {
-				v.result(res, len(all) > 1, len(all) > 3)
-			}
+			v.result(res, len(all) > 1, false)
 		}
 	}
 	if worst != 0 {
 		return silent(worst)
 	}
 	return nil
+}
+
+func some(paths []string) string {
+	const most = 4
+	if len(paths) <= most {
+		return strings.Join(paths, ", ")
+	}
+	return fmt.Sprintf("%s and %d more", strings.Join(paths[:most], ", "), len(paths)-most)
+}
+
+func (v *view) triage(all []runner.Result, t runner.Triage, failed int) {
+	plural := "s"
+	if len(t.Causes) == 1 {
+		plural = ""
+	}
+	v.linef("%d run, %d ok, %d failed, %d cause%s", len(all), len(all)-failed, failed, len(t.Causes), plural)
+	for _, c := range t.Causes {
+		v.linef("%d × %s: %s", len(c.Paths), c.What, some(c.Paths))
+	}
+	for _, d := range t.Downstream {
+		v.linef("%s failed only for want of %s, which %s sets", d.Path, d.Needed, d.From)
+	}
+	if len(t.New) > 0 {
+		v.linef("passed last time: %s", some(t.New))
+	}
+	for _, c := range t.Causes {
+		at := slices.IndexFunc(all, func(res runner.Result) bool { return res.Exchange.ID == c.First && res.Exchange.Path == c.Paths[0] })
+		v.result(all[at], true, true)
+	}
+	if failed > len(t.Causes) {
+		v.line("one failure per cause is shown. The others: gru log, then gru head <id>")
+	}
 }
 
 type machineExchange struct {

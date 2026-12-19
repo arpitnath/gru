@@ -183,3 +183,28 @@ func TestUnwritableFolderIsAnErrorNotAPanic(t *testing.T) {
 		t.Fatal("want an error when the journal folder cannot be made")
 	}
 }
+
+func TestExchangesOfOneCallShareARun(t *testing.T) {
+	dir := t.TempDir()
+	first := Open(dir)
+	a, b := exchange("a", 200, true), exchange("b", 500, false)
+	first.Write(a, nil)
+	first.Write(b, nil)
+	second := Open(dir)
+	c, d := exchange("a", 200, true), exchange("c", 500, false)
+	second.Write(c, nil)
+	second.Write(d, nil)
+	if a.Run == 0 || a.Run != b.Run || c.Run != d.Run || a.Run == c.Run {
+		t.Fatalf("runs = %d %d %d %d", a.Run, b.Run, c.Run, d.Run)
+	}
+	last := Open(dir).LastRun()
+	if len(last) != 2 || last[0].Path != "a" || last[1].Path != "c" || last[1].Passed {
+		t.Fatalf("last run = %+v", last)
+	}
+	if prev, ok := Open(dir).Previous("a", "local", c.ID); !ok || prev.ID != a.ID {
+		t.Fatalf("previous of a = %+v, %v", prev, ok)
+	}
+	if _, ok := Open(dir).Previous("c", "local", d.ID); ok {
+		t.Fatal("c had no earlier exchange")
+	}
+}

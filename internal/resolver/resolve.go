@@ -269,3 +269,17 @@ func Home(plan model.Plan) string {
 	}
 	return u.Host
 }
+
+// References lists the variable names a plan refers to, sorted, each once.
+func References(plan *model.Plan) []string {
+	var names []string
+	for _, field := range Fields(plan) {
+		for _, p := range split(*field) {
+			if name := strings.TrimSpace(p.name); p.kind == reference && !slices.Contains(names, name) {
+				names = append(names, name)
+			}
+		}
+	}
+	slices.Sort(names)
+	return names
+}

@@ -64,6 +64,10 @@ func (j *Journal) Write(ex *model.Exchange, body []byte) error {
 	if err != nil {
 		return err
 	}
+	if j.first == 0 {
+		j.first = ex.ID
+	}
+	ex.Run = j.first
 	record, err := json.Marshal(ex)
 	if err != nil {
 		return err
@@ -79,9 +83,6 @@ func (j *Journal) Write(ex *model.Exchange, body []byte) error {
 		if err := os.WriteFile(j.bodyFile(ex.ID), body, 0o600); err != nil {
 			return err
 		}
-	}
-	if j.first == 0 {
-		j.first = ex.ID
 	}
 	if err := j.appendLine(lineOf(*ex)); err != nil {
 		return err

@@ -26,6 +26,8 @@ gru log
 gru head r2
 gru body r2 -p 'items[0].id'
 gru diff r7 r9
+gru run sanity -e local      # many failures print grouped by cause
+gru run --failed             # only what failed in the last call
 ```
 
 Every request is recorded under an id such as `r7`, so `log`, `head`, `body` and `diff` answer later

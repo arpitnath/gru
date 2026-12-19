@@ -39,6 +39,7 @@ Flags
   -v k=v          set a variable (repeatable). Variables, cookies and what scripts set are kept for later calls
   -s <name>       use a named session, apart from the default one
   --fresh         ignore what is kept, for this call
+  --failed        with run: only the requests that failed in the last call
   -p <path>       part of a body: items[0].id
   -x '<check>'    a check for this call, written as in a collection: -x 'res.status eq 200' (repeatable)
   -H 'k: v'       header (send)
@@ -91,6 +92,7 @@ type options struct {
 	policy    string
 	session   string
 	fresh     bool
+	failed    bool
 }
 
 func parse(args []string) (options, error) {
@@ -116,6 +118,8 @@ func parse(args []string) (options, error) {
 			o.expand = true
 		case "--fresh":
 			o.fresh = true
+		case "--failed":
+			o.failed = true
 		case "-s":
 			o.session, err = value()
 		case "-e":

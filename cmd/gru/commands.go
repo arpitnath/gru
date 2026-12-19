@@ -75,20 +75,22 @@ func newRunner(o options, needCollection bool) (*runner.Runner, *workspace.Works
 }
 
 func find(o options, _ io.Reader, v *view) error {
-	ws, err := workspace.Open(o.dir)
+	r, _, err := newRunner(o, true)
 	if err != nil {
 		return err
 	}
-	paths, err := ws.Requests("")
+	entries, err := r.Map()
 	if err != nil {
 		return err
 	}
-	for _, path := range paths {
-		item, _, err := ws.Request(path)
-		if err != nil || item.URL == "" {
-			continue
+	for _, e := range entries {
+		line := fmt.Sprintf("%s  %s  %s", e.Path, e.Method, e.URL)
+		if len(e.Needs) > 0 {
+			line += "  needs: " + strings.Join(e.Needs, ", ")
 		}
-		line := fmt.Sprintf("%s  %s  %s", path, item.Method, item.URL)
+		if len(e.Sets) > 0 {
+			line += "  sets: " + strings.Join(e.Sets, ", ")
+		}
 		if containsAll(line, o.args) {
 			v.line(line)
 		}
@@ -121,10 +123,33 @@ func explain(o options, _ io.Reader, v *view) error {
 	}
 	v.sent(sent, true)
 	v.report(report)
+	for _, name := range report.Unresolved {
+		if setters := r.SetBy(name); len(setters) > 0 {
+			v.linef("%s is set by: %s", name, strings.Join(setters, ", "))
+		}
+	}
 	return nil
 }
 
 func runRequests(o options, _ io.Reader, v *view) error {
+	if o.failed {
+		j, err := openJournal(o, v)
+		if err != nil {
+			return err
+		}
+		for _, l := range j.LastRun() {
+			if !l.Passed && l.Path != "send" {
+				o.args = append(o.args, l.Path)
+				if o.env == "" {
+					o.env = l.Environment
+				}
+			}
+		}
+		if len(o.args) == 0 {
+			v.line("nothing failed in the last call")
+			return nil
+		}
+	}
 	if len(o.args) == 0 {
 		return model.Problemf(model.Usage, "gru run needs a request or a folder").WithFix("Find one with: gru find")
 	}
@@ -150,7 +175,7 @@ func runRequests(o options, _ io.Reader, v *view) error {
 	}
 	v.mask = r.Mask
 	v.saved(r)
-	return v.results(results)
+	return v.results(results, r)
 }
 
 func send(o options, stdin io.Reader, v *view) error {
@@ -182,7 +207,7 @@ func send(o options, stdin io.Reader, v *view) error {
 	result := r.Send(request)
 	v.mask = r.Mask
 	v.saved(r)
-	return v.results([]runner.Result{result})
+	return v.results([]runner.Result{result}, r)
 }
 
 func bodyArgument(data string, stdin io.Reader) ([]byte, error) {

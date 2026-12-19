@@ -98,11 +98,12 @@ func TestInlineCheck(t *testing.T) {
 
 func TestInvocationBudgetHoldsForManyFailures(t *testing.T) {
 	c, _ := newCollection(t, func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusInternalServerError)
 		fmt.Fprint(w, `{"error":"column \"discount_id\" does not exist","trace":"`+strings.Repeat("at frame ", 40)+`"}`)
 	})
+	letters := "abcdefghijklmnopqrstuvwxyz"
 	for i := range 80 {
-		addRequest(t, c, fmt.Sprintf("suite/r%02d", i), getRequest("/x")+"\nruntime:\n  assertions:\n    - expression: res.status\n      operator: eq\n      value: \"200\"\n")
+		field := string(letters[i/26]) + string(letters[i%26])
+		addRequest(t, c, fmt.Sprintf("suite/r%02d", i), getRequest("/x")+"\nruntime:\n  assertions:\n    - expression: res.body."+field+"\n      operator: eq\n      value: \"yes\"\n")
 	}
 	out, code := c.run("run", "suite", "-e", "local")
 	if code != 1 || len(out) > invocationBudget {
@@ -110,6 +111,65 @@ func TestInvocationBudgetHoldsForManyFailures(t *testing.T) {
 	}
 	if !strings.HasPrefix(out, "80 run, 0 ok, 80 failed") || !strings.Contains(out, "not shown") || !strings.Contains(out, "gru log") {
 		t.Fatalf("verdict or the note about what was left out is missing: first 200 bytes %q … last 200 bytes %q", out[:200], out[len(out)-200:])
+	}
+}
+
+func TestManyFailuresWithOneCausePrintAsOne(t *testing.T) {
+	c, _ := newCollection(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		fmt.Fprint(w, `{"error":"column \"discount_id\" does not exist"}`)
+	})
+	for i := range 40 {
+		addRequest(t, c, fmt.Sprintf("suite/r%02d", i), getRequest(fmt.Sprintf("/x/%d", i))+"\nruntime:\n  assertions:\n    - expression: res.status\n      operator: eq\n      value: \"200\"\n")
+	}
+	out, code := c.run("run", "suite", "-e", "local")
+	if code != 1 || len(out) > 1200 {
+		t.Fatalf("exit %d, %d bytes printed for one cause:\n%s", code, len(out), out)
+	}
+	if !strings.HasPrefix(out, "40 run, 0 ok, 40 failed, 1 cause\n") || !strings.Contains(out, "40 × HTTP 500") || strings.Count(out, "discount_id") != 1 {
+		t.Fatalf("want one cause shown once:\n%s", out)
+	}
+}
+
+func TestRunFailedRerunsOnlyWhatFailed(t *testing.T) {
+	broken := true
+	var seen []string
+	c, _ := newCollection(t, func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.URL.Path)
+		if broken && r.URL.Path == "/users" {
+			users(3)(w, r)
+			return
+		}
+		users(2)(w, r)
+	})
+	if out, code := c.run("run", "users", "-e", "local"); code != 1 {
+		t.Fatalf("first run: exit %d\n%s", code, out)
+	}
+	broken, seen = false, nil
+	out, code := c.run("run", "--failed")
+	if code != 0 || len(seen) != 1 || seen[0] != "/users" {
+		t.Fatalf("exit %d, requests made %v\n%s", code, seen, out)
+	}
+	if out, code := c.run("run", "--failed"); code != 0 || !strings.Contains(out, "nothing failed") {
+		t.Fatalf("with nothing left to rerun: exit %d, %q", code, out)
+	}
+}
+
+func TestFindShowsNeedsAndSetsAndExplainSaysWhoSetsANeed(t *testing.T) {
+	c, _ := newCollection(t, users(2))
+	addRequest(t, c, "auth/login", "info:\n  name: login\n  type: http\n\nhttp:\n  method: POST\n  url: \"{{host}}/login\"\n\nruntime:\n  scripts:\n    - type: after-response\n      code: |-\n        bru.setVar(\"token\", res.body.token);\n")
+	addRequest(t, c, "orders/list", "info:\n  name: orders\n  type: http\n\nhttp:\n  method: GET\n  url: \"{{host}}/orders\"\n  headers:\n    - name: authorization\n      value: \"Bearer {{token}}\"\n")
+	out, _ := c.run("find", "login")
+	if !strings.Contains(out, "auth/login  POST") || !strings.Contains(out, "sets: token") {
+		t.Fatalf("find = %q", out)
+	}
+	out, _ = c.run("find", "orders")
+	if !strings.Contains(out, "needs: host, token") {
+		t.Fatalf("find = %q", out)
+	}
+	out, _ = c.run("explain", "orders/list", "-e", "local")
+	if !strings.Contains(out, "token is set by: auth/login") {
+		t.Fatalf("explain = %q", out)
 	}
 }
 
