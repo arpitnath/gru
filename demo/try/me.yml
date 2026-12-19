@@ -1,0 +1,20 @@
+info:
+  name: me
+  type: http
+
+http:
+  method: POST
+  url: "{{localhost}}/api/echo/json"
+  headers:
+    - name: authorization
+      value: "Bearer {{token}}"
+  body:
+    type: json
+    data: |-
+      {"saw_token": "{{token}}"}
+
+runtime:
+  assertions:
+    - expression: res.body.saw_token
+      operator: startsWith
+      value: tok_

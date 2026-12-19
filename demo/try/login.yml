@@ -1,0 +1,34 @@
+info:
+  name: login
+  type: http
+
+http:
+  method: POST
+  url: "{{localhost}}/api/echo/json"
+  body:
+    type: json
+    data: |-
+      {"access_token": "tok_{{coll_str}}", "user": {"id": 7, "name": "arpit"}}
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        req.setHeader("x-trace", "gru-" + bru.getCollectionVar("coll_num"));
+    - type: after-response
+      code: |-
+        bru.setVar("token", res.body.access_token);
+        console.log("user id is", res.body.user.id);
+    - type: tests
+      code: |-
+        test("got a token", async () => {
+          await bru.sleep(1);
+          expect(res.body.access_token).to.be.a("string");
+        });
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+    - expression: res.body.user.name
+      operator: eq
+      value: "someone else"

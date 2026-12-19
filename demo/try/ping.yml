@@ -1,0 +1,7 @@
+info:
+  name: ping
+  type: http
+
+http:
+  method: GET
+  url: "{{localhost}}/ping"
