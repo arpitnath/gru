@@ -94,6 +94,18 @@ ul.plain { margin: 0; padding-left: 18px; max-width: 78ch; display: flex; flex-d
   </section>
 
   <section>
+    <h2>What the run found</h2>
+    <ul class="plain">
+      <li>gru meets the bar on Sonnet and misses it on Haiku. On Haiku it was right on 18 of 24 other-written jobs; curl was right on all 24.</li>
+      <li>Three of gru's six Haiku misses are one fault in gru: a one-off request to the collection's own host is not allowed to use the collection's API key, and Haiku did not find the way round it. The other three are answers that held the right number inside a sentence, which the scorer counts as wrong for every tool.</li>
+      <li>Across all 20 jobs gru used the fewest tokens, turns and seconds on both models, and was the only tool right on every safety run.</li>
+      <li>Switching off any one of gru's four ideas (session, programs, output budget, failure grouping) did not raise its token use. Each variant landed 0 to 6 percent below full gru, inside the spread between runs. The lead comes from gru's basics, not from any one of these.</li>
+      <li>The test agent's shell rule refused <span class="tool">gru eval</span> with a here-document 43 times, so programs were rarely used. The same rule cost every tool turns.</li>
+      <li>Alone, gru is slower than bru on a 60-request folder (600 to 870 ms against 535 ms), and with a full journal slower than Newman too. It starts a script engine for each request and re-reads its journal index on every write.</li>
+    </ul>
+  </section>
+
+  <section>
     <h2>Totals</h2>
     <p class="note">Every tool was given the same jobs and nothing about itself except its own help text. Tokens, turns and seconds are the sum over the jobs of each job's middle run.</p>
     <div class="scroll"><table id="totals"></table></div>
@@ -346,6 +358,9 @@ document.getElementById('limits').append(...[
   'The agent could run only its tool and a fixed list of shell helpers. Refused commands are counted. A run with any shell command allowed was not done.',
   'gru\'s policy file was written by the harness, as the machine\'s owner would: the prod environment is read-only. The other tools have no such file, so on the protected-environment job they can only refuse by the agent\'s own choice.',
   'Hurl has no way to carry a captured value from one file to the next, and its collection here is one file per request. A Hurl project written by hand would likely chain requests inside one file.',
+  'curl was run twice. In the first run its secrets were reachable only as shell variables, which the test agent may not use in a command, so curl could rarely authenticate: 21 of 60 right on Haiku and 23 of 60 on Sonnet. Every other tool had the secrets in a file. The run shown here tells the curl agent that the secrets are also in the .env file. The first run is kept beside the results and is not in these tables.',
+  'An answer counts as right only if the ANSWER line is the expected value and nothing else. On the page-cap job, three gru runs and two bru runs on Haiku answered with a sentence that contained the right number, and were scored wrong.',
+  'With three runs, the one-idea-off comparison cannot see a difference smaller than about 15 percent. Switching the session off also still keeps state inside a single call, so it measures only the keeping between calls.',
   'Three runs per job, tool and model. That shows large gaps, not small ones. The lowest and highest value are in each cell.',
   'One agent product, two models. No other vendor\'s agent was tried.',
   'Sessions ran six at a time, so seconds are rough.',

@@ -65,8 +65,14 @@ type jobInfo struct {
 // private are the parts of a path that say whose machine this ran on.
 var private = regexp.MustCompile(`(/private)?/(var/folders|tmp)/[^\s"']*?/(gru-eval-work-\d+|gru-evals-\d+|scratchpad)|/Users/[^/\s"']+`)
 
+// owner is the login name of whoever ran the evals. A file listing in a transcript carries it.
+var owner = os.Getenv("USER")
+
 func clean(text string, most int) string {
 	text = private.ReplaceAllString(text, "…")
+	if owner != "" {
+		text = strings.ReplaceAll(text, owner, "user")
+	}
 	if len(text) > most {
 		cut := most
 		for cut > 0 && text[cut]&0xC0 == 0x80 {
