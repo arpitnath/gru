@@ -10,7 +10,7 @@ An experiment, not a product.
 ## Build
 
 ```bash
-cd gru && go build -o gru .
+go build -o gru ./cmd/gru
 ```
 
 ## Use
@@ -18,17 +18,24 @@ cd gru && go build -o gru .
 Run from anywhere inside a collection (a folder with `opencollection.yml`).
 
 ```bash
-gru ls
-gru run try/login try/me -e Local
-gru show try/me -e Local
-gru send POST http://localhost:8081/api/echo/json -d '{"a":1}'
-gru body -p 'items[0].id'
+gru find order
+gru explain orders/create -e local
+gru run auth/login auth/me -e local
+gru send POST http://127.0.0.1:8089/v1/echo -d '{"a":1}'
+gru log
+gru head r2
+gru body r2 -p 'items[0].id'
+gru diff r7 r9
 ```
 
-`gru --help` lists the flags and exit codes.
+Every request is recorded under an id such as `r7`, so `log`, `head`, `body` and `diff` answer later
+questions without sending anything again. `gru --help` lists the flags and exit codes.
 
-`demo/` is a sample collection. Its requests expect Bruno's test server on port 8081
-(`packages/bruno-tests` in the Bruno repo, `node .`).
+`demo/` is a sample collection. A local API to try things against is in `testapi/`:
+
+```bash
+go run ./testapi -port 8089
+```
 
 ## Speed
 
@@ -46,7 +53,10 @@ and most of the `bru.*` script API. Unsupported requests are refused, not sent d
 
 ## Layout
 
-- `gru/` the source
+- `cmd/gru/` the command line: the only code that prints or exits
+- `internal/` one package per job: `workspace`, `resolver`, `box`, `transport`, `journal`, `runner`, `model`
+- `testapi/` a local API with seeded data
+- `evals/` jobs and a runner that compare tools on the same tasks
 - `demo/` a sample collection
 
 ## License

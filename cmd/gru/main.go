@@ -1,0 +1,167 @@
+// Command gru runs Bruno YAML collections for coding agents: small bounded output, full exchanges stored.
+package main
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strconv"
+	"strings"
+
+	"github.com/arpitnath/gru/internal/model"
+)
+
+const help = `gru — run Bruno API collections (YAML). Output is bounded; every exchange is stored.
+
+Look (no network, nothing changed)
+  gru find [words]             list requests: path, method, url
+  gru explain <request>        the request as it would be sent. Nothing is sent
+  gru log [words]              recent exchanges, newest first
+  gru head <id>                status and headers of an exchange
+  gru body [id] [-p path]      a stored response body, or one part of it (default: the last one)
+  gru diff <id> [id]           what differs between two exchanges (one id: against the last passing one)
+
+Act
+  gru run <request|folder>...  send in order. Later requests see earlier variables and cookies
+  gru send <METHOD> <url>      send an ad hoc request
+
+  <request> is a path from the collection root, without extension: users/login
+  <id> is an exchange id as printed, such as r7
+
+Flags
+  -e <env>        environment, for every request in the call
+  -v k=v          set a variable for this call (repeatable)
+  -p <path>       part of a body: items[0].id
+  -H 'k: v'       header (send)
+  -d <text> | -d @file | -d -   body: inline, file or stdin (send). JSON bodies get the JSON content type
+  --max <bytes>   body bytes to print (default 2000)
+  --insecure      do not verify TLS certificates
+  -C <dir>        collection folder (default: the nearest one at or above the current folder)
+
+Examples
+  gru run users/login users/me -e staging
+  gru send POST https://api.example.com/orders -d - <<'EOF'
+  {"note": "it's a \"gift\""}
+  EOF
+  gru body r7 -p 'items[2].email'
+  gru log orders
+
+Exit: 0 ok · 1 a check failed · 2 usage · 3 not found · 4 network · 5 refused or script error · 6 blocked
+`
+
+type options struct {
+	command   string
+	args      []string
+	env       string
+	variables map[string]any
+	part      string
+	headers   []string
+	data      string
+	dir       string
+	max       int
+	insecure  bool
+}
+
+func parse(args []string) (options, error) {
+	o := options{dir: ".", max: 2000, variables: map[string]any{}}
+	for i := 0; i < len(args); i++ {
+		flag := args[i]
+		value := func() (string, error) {
+			if i+1 >= len(args) {
+				return "", model.Problemf(model.Usage, "%s needs a value", flag).WithFix("See gru --help")
+			}
+			i++
+			return args[i], nil
+		}
+		var v string
+		var err error
+		switch flag {
+		case "-h", "--help":
+			o.command = "help"
+			return o, nil
+		case "--insecure":
+			o.insecure = true
+		case "-e":
+			o.env, err = value()
+		case "-p":
+			o.part, err = value()
+		case "-d":
+			o.data, err = value()
+		case "-C":
+			o.dir, err = value()
+		case "-H":
+			if v, err = value(); err == nil {
+				o.headers = append(o.headers, v)
+			}
+		case "-v":
+			if v, err = value(); err == nil {
+				name, val, ok := strings.Cut(v, "=")
+				if !ok {
+					return o, model.Problemf(model.Usage, "-v needs name=value, got %q", v)
+				}
+				o.variables[name] = val
+			}
+		case "--max":
+			if v, err = value(); err == nil {
+				if o.max, err = strconv.Atoi(v); err != nil {
+					return o, model.Problemf(model.Usage, "--max needs a number of bytes, got %q", v)
+				}
+			}
+		default:
+			if strings.HasPrefix(flag, "-") && flag != "-" {
+				return o, model.Problemf(model.Usage, "unknown flag %s", flag).WithFix("See gru --help")
+			}
+			o.args = append(o.args, flag)
+		}
+		if err != nil {
+			return o, err
+		}
+	}
+	if len(o.args) == 0 {
+		return o, model.Problemf(model.Usage, "no command given").WithFix("See gru --help")
+	}
+	o.command, o.args = o.args[0], o.args[1:]
+	return o, nil
+}
+
+// exitCode is the one place a problem's class becomes gru's exit code.
+func exitCode(err error) int {
+	var p *model.Problem
+	if errors.As(err, &p) {
+		return int(p.Class)
+	}
+	if err != nil {
+		return int(model.Refused)
+	}
+	return 0
+}
+
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	o, err := parse(args)
+	if err == nil {
+		v := &view{out: stdout, err: stderr, max: o.max}
+		command, known := commands[o.command]
+		switch {
+		case o.command == "help":
+			fmt.Fprint(stdout, help)
+			return 0
+		case !known:
+			err = model.Problemf(model.Usage, "unknown command %q", o.command).WithFix("See gru --help")
+		default:
+			err = command(o, stdin, v)
+		}
+	}
+	var printed silent
+	if errors.As(err, &printed) {
+		return int(printed)
+	}
+	if err != nil {
+		fmt.Fprintln(stdout, err)
+	}
+	return exitCode(err)
+}
+
+func main() {
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+}

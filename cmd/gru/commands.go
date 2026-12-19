@@ -1,0 +1,303 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"strconv"
+	"strings"
+
+	"github.com/arpitnath/gru/internal/journal"
+	"github.com/arpitnath/gru/internal/model"
+	"github.com/arpitnath/gru/internal/runner"
+	"github.com/arpitnath/gru/internal/workspace"
+)
+
+// silent ends the command with an exit code after its output has already been printed.
+type silent int
+
+func (s silent) Error() string { return "exit " + strconv.Itoa(int(s)) }
+
+type command func(o options, stdin io.Reader, v *view) error
+
+var commands = map[string]command{
+	"find": find, "explain": explain, "log": logRecent, "head": head, "body": body, "diff": diff,
+	"run": runRequests, "send": send,
+}
+
+func exchangeID(arg string) (int, error) {
+	id, err := strconv.Atoi(strings.TrimPrefix(arg, "r"))
+	if err != nil || id <= 0 {
+		return 0, model.Problemf(model.Usage, "%q is not an exchange id", arg).WithFix("Ids look like r7. List them with: gru log")
+	}
+	return id, nil
+}
+
+func openJournal(o options) (*journal.Journal, error) {
+	ws, err := workspace.Open(o.dir)
+	if err != nil {
+		return nil, err
+	}
+	return journal.Open(ws.Root), nil
+}
+
+func newRunner(o options, needCollection bool) (*runner.Runner, *workspace.Workspace, error) {
+	ws, err := workspace.Open(o.dir)
+	if err != nil {
+		if needCollection {
+			return nil, nil, err
+		}
+		if ws, err = workspace.Detached(o.dir); err != nil {
+			return nil, nil, err
+		}
+	}
+	r, err := runner.New(ws, journal.Open(ws.Root), runner.Options{Environment: o.env, Variables: o.variables, Insecure: o.insecure})
+	return r, ws, err
+}
+
+func find(o options, _ io.Reader, v *view) error {
+	ws, err := workspace.Open(o.dir)
+	if err != nil {
+		return err
+	}
+	paths, err := ws.Requests("")
+	if err != nil {
+		return err
+	}
+	for _, path := range paths {
+		item, _, err := ws.Request(path)
+		if err != nil || item.URL == "" {
+			continue
+		}
+		line := fmt.Sprintf("%s  %s  %s", path, item.Method, item.URL)
+		if containsAll(line, o.args) {
+			v.line(line)
+		}
+	}
+	return nil
+}
+
+func containsAll(line string, words []string) bool {
+	line = strings.ToLower(line)
+	for _, w := range words {
+		if !strings.Contains(line, strings.ToLower(w)) {
+			return false
+		}
+	}
+	return true
+}
+
+func explain(o options, _ io.Reader, v *view) error {
+	if len(o.args) != 1 {
+		return model.Problemf(model.Usage, "gru explain needs one request").WithFix("Find one with: gru find")
+	}
+	r, _, err := newRunner(o, true)
+	if err != nil {
+		return err
+	}
+	sent, err := r.Explain(o.args[0])
+	if err != nil {
+		return err
+	}
+	v.sent(sent, true)
+	return nil
+}
+
+func runRequests(o options, _ io.Reader, v *view) error {
+	if len(o.args) == 0 {
+		return model.Problemf(model.Usage, "gru run needs a request or a folder").WithFix("Find one with: gru find")
+	}
+	r, ws, err := newRunner(o, true)
+	if err != nil {
+		return err
+	}
+	var paths []string
+	for _, arg := range o.args {
+		if ws.IsFolder(arg) {
+			under, err := ws.Requests(arg)
+			if err != nil {
+				return err
+			}
+			paths = append(paths, under...)
+			continue
+		}
+		paths = append(paths, arg)
+	}
+	var results []runner.Result
+	for _, path := range paths {
+		results = append(results, r.Run(path))
+	}
+	return v.results(results)
+}
+
+func send(o options, stdin io.Reader, v *view) error {
+	if len(o.args) != 2 {
+		return model.Problemf(model.Usage, "gru send needs a method and a url").WithFix("Example: gru send GET https://example.com/health")
+	}
+	request := model.Item{Name: "ad hoc", Method: strings.ToUpper(o.args[0]), URL: o.args[1], Auth: model.Auth{Type: "none"}}
+	for _, h := range o.headers {
+		name, value, ok := strings.Cut(h, ":")
+		if !ok {
+			return model.Problemf(model.Usage, "-H needs 'name: value', got %q", h)
+		}
+		request.Headers = append(request.Headers, model.Header{Name: strings.TrimSpace(name), Value: strings.TrimSpace(value)})
+	}
+	if o.data != "" {
+		raw, err := bodyArgument(o.data, stdin)
+		if err != nil {
+			return err
+		}
+		request.Body = model.Body{Type: "text", Text: string(raw)}
+		if json.Valid(raw) {
+			request.Body.Type = "json"
+		}
+	}
+	r, _, err := newRunner(o, false)
+	if err != nil {
+		return err
+	}
+	return v.results([]runner.Result{r.Send(request)})
+}
+
+func bodyArgument(data string, stdin io.Reader) ([]byte, error) {
+	var raw []byte
+	var err error
+	switch {
+	case data == "-":
+		raw, err = io.ReadAll(stdin)
+	case strings.HasPrefix(data, "@"):
+		raw, err = os.ReadFile(data[1:])
+	default:
+		return []byte(data), nil
+	}
+	if err != nil {
+		return nil, model.Problemf(model.NotFound, "the body could not be read: %v", err)
+	}
+	return raw, nil
+}
+
+func logRecent(o options, _ io.Reader, v *view) error {
+	j, err := openJournal(o)
+	if err != nil {
+		return err
+	}
+	lines, err := j.Recent(20, strings.Join(o.args, " "))
+	if err != nil {
+		return err
+	}
+	if len(lines) == 0 {
+		v.line("no exchanges recorded")
+	}
+	for _, l := range lines {
+		v.logLine(l)
+	}
+	return nil
+}
+
+func storedExchange(o options) (*journal.Journal, model.Exchange, error) {
+	j, err := openJournal(o)
+	if err != nil {
+		return nil, model.Exchange{}, err
+	}
+	id := j.LastID()
+	if len(o.args) > 0 {
+		if id, err = exchangeID(o.args[0]); err != nil {
+			return nil, model.Exchange{}, err
+		}
+	}
+	ex, err := j.Exchange(id)
+	return j, ex, err
+}
+
+func head(o options, _ io.Reader, v *view) error {
+	_, ex, err := storedExchange(o)
+	if err != nil {
+		return err
+	}
+	v.verdict(ex, false)
+	for _, h := range ex.Response.Headers {
+		v.line(h.Name + ": " + h.Value)
+	}
+	return nil
+}
+
+func body(o options, _ io.Reader, v *view) error {
+	j, ex, err := storedExchange(o)
+	if err != nil {
+		return err
+	}
+	raw, err := j.Body(ex.ID)
+	if err != nil {
+		return err
+	}
+	if o.part != "" {
+		if raw, err = part(raw, o.part, ex.ID); err != nil {
+			return err
+		}
+	}
+	v.body(raw, ex.ID, o.part)
+	return nil
+}
+
+func part(raw []byte, path string, id int) ([]byte, error) {
+	var value any
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
+	if d.Decode(&value) != nil {
+		return nil, model.Problemf(model.Usage, "r%d is not JSON, so -p cannot be used on it", id)
+	}
+	value, err := pick(value, path)
+	if err != nil {
+		return nil, err
+	}
+	if text, ok := value.(string); ok {
+		return []byte(text), nil
+	}
+	return json.Marshal(value)
+}
+
+func diff(o options, _ io.Reader, v *view) error {
+	if len(o.args) == 0 || len(o.args) > 2 {
+		return model.Problemf(model.Usage, "gru diff needs one or two exchange ids").WithFix("Example: gru diff r7 r9")
+	}
+	j, err := openJournal(o)
+	if err != nil {
+		return err
+	}
+	newer, err := exchangeID(o.args[0])
+	if err != nil {
+		return err
+	}
+	newEx, err := j.Exchange(newer)
+	if err != nil {
+		return err
+	}
+	var older int
+	if len(o.args) == 2 {
+		if older, err = exchangeID(o.args[1]); err != nil {
+			return err
+		}
+		older, newer = newer, older
+		newEx, err = j.Exchange(newer)
+		if err != nil {
+			return err
+		}
+	} else {
+		good, ok := j.LastGood(newEx.Path, newEx.Environment)
+		if !ok || good == newer {
+			return model.Problemf(model.NotFound, "no earlier passing exchange of %s to compare r%d with", newEx.Path, newer).
+				WithFix("Give a second id: gru diff r%d <id>", newer)
+		}
+		older = good
+	}
+	oldEx, err := j.Exchange(older)
+	if err != nil {
+		return err
+	}
+	oldBody, _ := j.Body(older)
+	newBody, _ := j.Body(newer)
+	v.diff(oldEx, newEx, differences(oldBody, newBody))
+	return nil
+}

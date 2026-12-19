@@ -1,0 +1,132 @@
+package journal
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/arpitnath/gru/internal/model"
+)
+
+// Line is one exchange in the index: enough to find it again without opening its file.
+type Line struct {
+	ID          int         `json:"id"`
+	Time        time.Time   `json:"time"`
+	Run         int         `json:"run"`
+	Path        string      `json:"path"`
+	Environment string      `json:"environment"`
+	Method      string      `json:"method"`
+	Host        string      `json:"host"`
+	Status      int         `json:"status"`
+	State       model.State `json:"state"`
+	Size        int         `json:"size"`
+	Millis      int64       `json:"millis"`
+	BodyHash    string      `json:"body_hash"`
+	Passed      bool        `json:"passed"`
+}
+
+func lineOf(ex model.Exchange) Line {
+	host := ""
+	if u, err := url.Parse(ex.Sent.URL); err == nil {
+		host = u.Host
+	}
+	return Line{
+		ID: ex.ID, Time: ex.Time, Run: ex.Run, Path: ex.Path, Environment: ex.Environment,
+		Method: ex.Sent.Method, Host: host, Status: ex.Response.Status, State: ex.State,
+		Size: ex.Response.Size, Millis: ex.Millis, BodyHash: ex.Response.BodyHash, Passed: ex.Passed(),
+	}
+}
+
+func (j *Journal) indexFile() string { return filepath.Join(j.dir, "index.jsonl") }
+
+func (j *Journal) appendLine(l Line) error {
+	record, err := json.Marshal(l)
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(j.indexFile(), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	_, err = f.Write(append(record, '\n'))
+	return err
+}
+
+func (j *Journal) lines() ([]Line, error) {
+	raw, err := os.ReadFile(j.indexFile())
+	if err != nil && len(j.ids()) == 0 {
+		return nil, nil
+	}
+	var lines []Line
+	damaged := err != nil
+	sc := bufio.NewScanner(bytes.NewReader(raw))
+	sc.Buffer(nil, 1<<20)
+	for sc.Scan() {
+		var l Line
+		if json.Unmarshal(sc.Bytes(), &l) != nil || l.ID == 0 {
+			damaged = true
+			break
+		}
+		lines = append(lines, l)
+	}
+	if !damaged {
+		return lines, nil
+	}
+	if err := j.Rebuild(); err != nil {
+		return nil, err
+	}
+	return j.lines()
+}
+
+// Rebuild writes the index again from the exchange files.
+func (j *Journal) Rebuild() error {
+	var out bytes.Buffer
+	for _, id := range j.ids() {
+		ex, err := j.Exchange(id)
+		if err != nil {
+			continue
+		}
+		record, _ := json.Marshal(lineOf(ex))
+		out.Write(append(record, '\n'))
+	}
+	tmp := j.indexFile() + ".tmp"
+	if err := os.WriteFile(tmp, out.Bytes(), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, j.indexFile())
+}
+
+// Recent returns up to n index lines, newest first, whose path, method, host or status contain match.
+func (j *Journal) Recent(n int, match string) ([]Line, error) {
+	lines, err := j.lines()
+	if err != nil {
+		return nil, err
+	}
+	match = strings.ToLower(match)
+	var out []Line
+	for i := len(lines) - 1; i >= 0 && len(out) < n; i-- {
+		l := lines[i]
+		text := strings.ToLower(strings.Join([]string{l.Path, l.Method, l.Host, string(l.State), l.Environment}, " "))
+		if strings.Contains(text, match) {
+			out = append(out, l)
+		}
+	}
+	return out, nil
+}
+
+// LastGood returns the newest exchange of a request in an environment that passed every check.
+func (j *Journal) LastGood(path, environment string) (int, bool) {
+	lines, _ := j.lines()
+	for i := len(lines) - 1; i >= 0; i-- {
+		if l := lines[i]; l.Path == path && l.Environment == environment && l.Passed {
+			return l.ID, true
+		}
+	}
+	return 0, false
+}

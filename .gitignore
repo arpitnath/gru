@@ -1,6 +1,6 @@
 big/
 .gru/
-gru/gru
+/gru
 .DS_Store
 evals/results/
 compare/out/
