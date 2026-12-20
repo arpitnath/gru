@@ -61,7 +61,8 @@ func setup(o options, _ io.Reader, v *view) error {
 			from, _ = os.Getwd()
 		}
 		if rel, err := filepath.Rel(from, ws.Root); err == nil && rel != "." && !strings.HasPrefix(rel, "..") {
-			where = " The collection is in `" + filepath.ToSlash(rel) + "/`."
+			folder := filepath.ToSlash(rel)
+			where = " The collection is in `" + folder + "/`: run gru from there, or add `-C " + folder + "`."
 		}
 	}
 	text := instructions(where, environments)
