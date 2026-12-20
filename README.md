@@ -14,13 +14,19 @@ This is a personal experiment, not a product, and not a Bruno project.
 - Shows what each request needs before you send it.
 - Lets a person set limits the agent cannot change through gru, such as a read-only environment.
 
-## Build
+## Install
+
+With Homebrew, on macOS or Linux:
+
+```bash
+brew install arpitnath/tap/gru
+```
+
+Or build it yourself. This needs Go 1.27 or later.
 
 ```bash
 go build -o gru ./cmd/gru
 ```
-
-Needs Go 1.27 or later.
 
 ## Try it
 
