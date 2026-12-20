@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/gru-logo.png" alt="gru" width="420">
+</p>
+
 # gru
 
 A command-line API client for coding agents. It runs [Bruno](https://github.com/usebruno/bruno) collections
@@ -191,6 +195,7 @@ Everything else is written for this project.
 | `evals/` | Jobs and a runner for comparing tools on the same tasks |
 | `compare/` | Tests that compare gru with `bru` |
 | `demo/` | A sample collection |
+| `assets/` | The logo and icon |
 
 ## License
 
