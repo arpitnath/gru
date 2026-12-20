@@ -210,11 +210,24 @@ func usesDynamic(plan *model.Plan) bool {
 	return false
 }
 
+// needsEngine reports whether a request has anything only the script engine can do: a script, a dynamic
+// variable, or an assertion that is more than a plain comparison.
+func needsEngine(plan *model.Plan) bool {
+	if len(plan.Before)+len(plan.After)+len(plan.Tests) > 0 || usesDynamic(plan) {
+		return true
+	}
+	return slices.ContainsFunc(plan.Assertions, func(a model.Assertion) bool { return !a.Disabled && !looksPlain(a) })
+}
+
 func startBox(r *Runner, w *work) *model.Problem {
-	dynamic := usesDynamic(&w.plan)
-	if w.dry || !(w.plan.NeedsBox() || dynamic) {
+	if w.dry || !needsEngine(&w.plan) {
 		return nil
 	}
+	return startEngine(r, w)
+}
+
+func startEngine(r *Runner, w *work) *model.Problem {
+	dynamic := usesDynamic(&w.plan)
 	scripts := slices.Concat(w.plan.Before, w.plan.After, w.plan.Tests)
 	ctx := box.Context{
 		Vars: r.asScriptsSee(w.plan.Scopes), Req: boxRequest(w.plan), ProcessEnv: r.processEnvironment(),
@@ -385,10 +398,25 @@ func contentType(headers []model.Header) string {
 }
 
 func afterResponse(r *Runner, w *work) *model.Problem {
-	if w.engine == nil {
+	if w.dry {
 		return nil
 	}
 	ex := w.result.Exchange
+	if w.engine == nil {
+		// Plain comparisons are decided here. If one turns out not to be plain after all, for example
+		// because the value it reads is a list, the engine is started now and decides them all.
+		checks, decided := plainChecks(w.plan.Assertions, received{ex.Response.Status, ex.Millis, ex.Response.Headers, w.result.Body})
+		if decided {
+			for i := range checks {
+				checks[i].Found = r.vault.Mask(checks[i].Found)
+			}
+			w.result.Exchange.Checks = checks
+			return nil
+		}
+		if problem := startEngine(r, w); problem != nil {
+			return problem
+		}
+	}
 	headers := map[string]string{}
 	for _, h := range ex.Response.Headers {
 		headers[h.Name] = h.Value

@@ -80,7 +80,9 @@ func ok(w http.ResponseWriter, r *http.Request) {
 const (
 	passing = "\nruntime:\n  assertions:\n    - expression: res.status\n      operator: eq\n      value: \"200\"\n"
 	failing = "\nruntime:\n  assertions:\n    - expression: res.body.n\n      operator: eq\n      value: \"8\"\n"
-	throws  = "\nruntime:\n  scripts:\n    - type: before-request\n      code: |-\n        throw new Error(\"stop here\");\n"
+	// computed is a check only the script engine can decide.
+	computed = "\nruntime:\n  assertions:\n    - expression: res.body.n + 1\n      operator: eq\n      value: \"8\"\n"
+	throws   = "\nruntime:\n  scripts:\n    - type: before-request\n      code: |-\n        throw new Error(\"stop here\");\n"
 )
 
 func TestPlainRequestCompletesAndSkipsTheBox(t *testing.T) {

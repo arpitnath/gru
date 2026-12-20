@@ -14,7 +14,7 @@ func script(kind, code string) string {
 func TestOneEngineServesAWholeRun(t *testing.T) {
 	files := map[string]string{}
 	for i := range 8 {
-		files[fmt.Sprintf("r%d.yml", i)] = request("GET", "/x", passing)
+		files[fmt.Sprintf("r%d.yml", i)] = request("GET", "/x", computed)
 	}
 	f := setup(t, files, ok)
 	for i := range 8 {
@@ -43,7 +43,7 @@ func TestNothingAScriptSetsReachesTheNextRequest(t *testing.T) {
 }
 
 func TestEngineIsNotKeptAfterAScriptFails(t *testing.T) {
-	f := setup(t, map[string]string{"bad.yml": request("GET", "/x", throws), "good.yml": request("GET", "/x", passing)}, ok)
+	f := setup(t, map[string]string{"bad.yml": request("GET", "/x", throws), "good.yml": request("GET", "/x", computed)}, ok)
 	if res := f.runner.Run("bad"); res.Exchange.Problem == nil {
 		t.Fatal("the failing script reported no problem")
 	}
