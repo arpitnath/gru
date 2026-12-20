@@ -40,7 +40,9 @@ bundle() {
     "$@"
 }
 bundle bruno --alias:@faker-js/faker="$HERE_IN/shims/faker.js"
-bundle dynamic --alias:faker-en="$BRUNO/node_modules/@faker-js/faker/dist/esm/locale/en.mjs"
+# The faker that Bruno's own table of generators is written for is the one bruno-common depends on. The copy
+# at the top of node_modules can be an older one with different names.
+bundle dynamic --alias:faker-en="$BRUNO/packages/bruno-common/node_modules/@faker-js/faker/dist/locale/en.js"
 node -e "const g=require('$BRUNO/packages/bruno-js/src/sandbox/bundle-browser-rollup.js');require('fs').writeFileSync('$TMP/out/libs.js','('+g.toString()+')()')"
 
 cd "$HERE/.."

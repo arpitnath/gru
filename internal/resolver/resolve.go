@@ -35,6 +35,8 @@ type Report struct {
 	LeftAlone []string
 	// Secrets are the names of the secrets whose values were placed into the plan.
 	Secrets []string
+	// Later are the dynamic variables left as written because nothing is being sent.
+	Later []string
 }
 
 type origin int

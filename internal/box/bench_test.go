@@ -47,3 +47,21 @@ func BenchmarkEngineStart(b *testing.B) {
 		e.Close()
 	}
 }
+
+// One engine for every request: what a folder run does now, with the check that nothing shared was changed.
+func BenchmarkEngineReused(b *testing.B) {
+	e, err := Start(benchContext(), Parts{}, nil)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer e.Close()
+	for b.Loop() {
+		if err := e.Reuse(benchContext(), Parts{}); err != nil {
+			b.Fatal(err)
+		}
+		oneRequest(b, e)
+		if !e.Clean() {
+			b.Fatal("the engine was reported as changed")
+		}
+	}
+}

@@ -64,8 +64,41 @@
     names.forEach(function (name) { if (!kept.names.has(name)) delete globalThis[name]; });
   }
 
+  // The objects every script shares: the language's own, and gru's. A script that changes one of them would
+  // change it for the next request too, so after each request they are compared with how they were.
+  function shared() {
+    return [Object, Object.prototype, Function.prototype, Array, Array.prototype, String, String.prototype, Number,
+      Number.prototype, Boolean.prototype, Symbol, Symbol.prototype, Date, Date.prototype, RegExp, RegExp.prototype,
+      Promise, Promise.prototype, Map.prototype, Set.prototype, WeakMap.prototype, Error, Error.prototype, JSON, Math,
+      Reflect, B, chai, chai.expect, chai.assert, chai.Assertion.prototype, con];
+  }
+  // How the shared objects were, taken once for each set of loaded parts: an engine found changed is thrown
+  // away, so one that is still in use is still as it came.
+  var asItCame = null;
+  function remember() {
+    asItCame = shared().concat([globalThis]).map(function (object, i, all) {
+      var keys = i === all.length - 1 ? Array.from(kept.names) : Reflect.ownKeys(object);
+      return { object: object, keys: keys, own: keys.map(function (k) { return Object.getOwnPropertyDescriptor(object, k) || {}; }), all: i < all.length - 1 };
+    });
+  }
+  globalThis.__clean = function () {
+    for (var i = 0; i < asItCame.length; i++) {
+      var was = asItCame[i], object = was.object;
+      // A key added to one of the language's own objects counts; one added to the global object is removed later.
+      if (was.all && Reflect.ownKeys(object).length !== was.keys.length) return false;
+      for (var j = 0; j < was.keys.length; j++) {
+        var now = Object.getOwnPropertyDescriptor(object, was.keys[j]), then = was.own[j];
+        if (!now || !Object.is(now.value, then.value) || now.get !== then.get || now.set !== then.set) return false;
+      }
+    }
+    return true;
+  };
+
   globalThis.__setup = function (ctx) {
-    clearGlobals(!!globalThis.requireObject + '/' + !!globalThis.__faker);
+    var parts = !!globalThis.requireObject + '/' + !!globalThis.__faker;
+    var first = kept === null || kept.parts !== parts;
+    clearGlobals(parts);
+    if (first) remember();
     S = ctx; S.results = []; S.logs = []; S.error = null; S.failed = false; S.done = true; S.out = null;
     S.vars.env.__name__ = S.envName;
     // gru has no workspace environments. What a script sets as global lasts for this request only.

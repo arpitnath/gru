@@ -245,6 +245,12 @@ func (e *Engine) Dynamic(name string) (string, bool) {
 	return generated.Value, generated.Known
 }
 
+// Clean reports whether the scripts left everything they share with later requests as it was.
+func (e *Engine) Clean() bool {
+	v, err := e.vm.Eval("__clean()", quickjs.EvalGlobal)
+	return err == nil && fmt.Sprint(v) == "true"
+}
+
 func (e *Engine) Outcome() (Outcome, error) {
 	var out Outcome
 	v, err := e.vm.Eval("__state()", quickjs.EvalGlobal)

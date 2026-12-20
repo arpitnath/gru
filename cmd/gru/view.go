@@ -232,6 +232,9 @@ func (v *view) report(r resolver.Report) {
 	if len(r.Unresolved) > 0 {
 		v.linef("unresolved, sent as written: %s", strings.Join(r.Unresolved, ", "))
 	}
+	if len(r.Later) > 0 {
+		v.linef("filled when the request is sent: %s", strings.Join(r.Later, ", "))
+	}
 	if len(r.LeftAlone) > 0 {
 		v.linef("not expanded, set while running: %s (--expand-runtime fills them, as Bruno does)", strings.Join(r.LeftAlone, ", "))
 	}

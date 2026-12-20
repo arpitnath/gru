@@ -67,3 +67,25 @@ func TestRequestMadeByAScriptGetsItsOwnEngine(t *testing.T) {
 		t.Fatalf("the script lost its own response or the inner one: %v", f.runner.runtime)
 	}
 }
+
+func TestScriptThatChangesABuiltInDoesNotAffectTheNextRequest(t *testing.T) {
+	f := setup(t, map[string]string{
+		"a.yml": request("GET", "/x", script("after-response", `Array.prototype.first = function () { return this[0]; }; String.prototype.trim = function () { return "changed"; };`)),
+		"b.yml": request("GET", "/x", script("tests", `test("built-ins are as they came", function () { expect([].first).to.equal(undefined); expect(" a ".trim()).to.equal("a"); });`)),
+	}, ok)
+	f.runner.Run("a")
+	if res := f.runner.Run("b"); !res.Exchange.Passed() || len(res.Exchange.Checks) != 1 {
+		t.Fatalf("a built-in changed by one request's script was still changed in the next: %+v", res.Exchange.Checks)
+	}
+}
+
+func TestScriptThatUsesALibraryDoesNotShareItWithTheNextRequest(t *testing.T) {
+	f := setup(t, map[string]string{
+		"a.yml": request("GET", "/x", script("after-response", `const moment = require("moment"); moment.marked = "by a";`)),
+		"b.yml": request("GET", "/x", script("tests", `test("the library is as it came", function () { expect(require("moment").marked).to.equal(undefined); });`)),
+	}, ok)
+	f.runner.Run("a")
+	if res := f.runner.Run("b"); !res.Exchange.Passed() || len(res.Exchange.Checks) != 1 {
+		t.Fatalf("a library changed by one request's script was still changed in the next: %+v", res.Exchange.Checks)
+	}
+}

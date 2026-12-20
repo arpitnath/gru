@@ -21,10 +21,9 @@ const (
 `
 	limitLine = `  --limit <time>  how long a program may run (default 30s)
 `
-	evalExample = `  gru eval - -e local <<'EOF'
-  const list = await run('orders/list', {status: 'shipped', page: 1});
-  return list.body.items.filter(o => o.total > 500).length;
-  EOF
+	evalExample = `  gru eval count.js -e local     # count.js holds the two lines below. gru eval - reads them from stdin
+    const list = await run('orders/list', {status: 'shipped', page: 1});
+    return list.body.items.filter(o => o.total > 500).length;
 `
 	programNote = `In a program: run(path, variables), send(method, url, {headers, body}), exchange(id), sleep(ms),
 expect and assert. Each returns {id, status, headers, body, ms, passed, checks}. Only the returned value is printed.

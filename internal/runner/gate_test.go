@@ -211,3 +211,27 @@ func TestSecretEchoedByTheServerIsHiddenInChecks(t *testing.T) {
 		t.Fatalf("Mask left the secret in the body: %s", got)
 	}
 }
+
+func TestOneOffRequestMayUseASecretWhereTheCollectionAlreadySendsIt(t *testing.T) {
+	saved := "info:\n  name: r\n  type: http\n\nhttp:\n  method: GET\n  url: \"{{host}}/saved\"\n  headers:\n    - name: x-api-key\n      value: \"{{api_key}}\"\n"
+	g := guardedSetup(t, "", map[string]string{"saved.yml": saved}, nil)
+	oneOff := func(url string) Result {
+		return g.runner.Send(model.Item{Method: "POST", URL: url, Auth: model.Auth{Type: "none"}, Headers: []model.Header{{Name: "x-api-key", Value: "{{api_key}}"}}})
+	}
+	if res := oneOff("{{host}}/not-saved"); res.Exchange.State != model.Completed || g.got.Get("x-api-key") != secretValue {
+		t.Fatalf("a one-off request to the collection's own host: state %q, problem %v, key received %q", res.Exchange.State, res.Exchange.Problem, g.got.Get("x-api-key"))
+	}
+	blockedBy(t, oneOff("{{other}}/not-saved"), "api_key")
+	if g.otherHits.Load() != 0 {
+		t.Fatal("the secret left for a host no saved request sends it to")
+	}
+}
+
+func TestOneOffRequestGetsNoSecretThatNoSavedRequestUses(t *testing.T) {
+	g := guardedSetup(t, "", map[string]string{"plain.yml": request("GET", "/x", "")}, nil)
+	res := g.runner.Send(model.Item{Method: "GET", URL: "{{host}}/x", Auth: model.Auth{Type: "none"}, Headers: []model.Header{{Name: "x-api-key", Value: "{{api_key}}"}}})
+	blockedBy(t, res, "api_key")
+	if g.hits.Load() != 0 {
+		t.Fatal("the request left")
+	}
+}

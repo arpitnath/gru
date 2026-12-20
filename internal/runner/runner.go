@@ -4,6 +4,7 @@ package runner
 import (
 	"context"
 	"maps"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -106,6 +107,8 @@ type work struct {
 	engine  *box.Engine
 	dry     bool
 	result  Result
+	// libraries is whether this request's scripts use a library, whose state they could change.
+	libraries bool
 }
 
 type step func(*Runner, *work) *model.Problem
@@ -160,7 +163,7 @@ func (r *Runner) execute(w *work) Result {
 	if ex.Problem != nil && ex.Problem.Class == model.BlockedByGate {
 		ex.State = model.Blocked
 	}
-	r.giveBack(w.engine, ex.Problem)
+	r.giveBack(w, ex.Problem)
 	for name := range r.runtime {
 		if !slices.Contains(before, name) {
 			ex.Set = append(ex.Set, name)
@@ -218,6 +221,7 @@ func startBox(r *Runner, w *work) *model.Problem {
 		EnvName: r.envName, CollectionName: r.collection.Name, Cwd: r.ws.Root,
 	}
 	parts := box.Parts{Libs: box.UsesLibraries(scripts...), Dynamic: dynamic}
+	w.libraries = parts.Libs
 	// The spare is taken, not shared: a request that a script makes while this one runs finds none and
 	// starts its own engine.
 	if engine := r.spare; engine != nil {
@@ -237,11 +241,13 @@ func startBox(r *Runner, w *work) *model.Problem {
 	return nil
 }
 
-// giveBack keeps a request's engine for the next request when the request went through cleanly.
-func (r *Runner) giveBack(engine *box.Engine, problem *model.Problem) {
+// giveBack keeps a request's engine for the next request, but only when nothing can pass through it: the
+// request went through, its scripts used no library, and they left every shared object as it was.
+func (r *Runner) giveBack(w *work, problem *model.Problem) {
+	engine := w.engine
 	switch {
 	case engine == nil:
-	case problem == nil && r.spare == nil:
+	case problem == nil && r.spare == nil && !w.libraries && engine.Clean():
 		r.spare = engine
 	default:
 		engine.Close()
@@ -312,10 +318,20 @@ func beforeScripts(r *Runner, w *work) *model.Problem {
 func resolve(r *Runner, w *work) *model.Problem {
 	var problem *model.Problem
 	filling := r.filling
-	if w.engine != nil {
+	var later []string
+	switch {
+	case w.engine != nil:
 		filling.Dynamic = w.engine.Dynamic
+	case w.dry:
+		filling.Dynamic = func(name string) (string, bool) {
+			if !slices.Contains(later, "$"+name) {
+				later = append(later, "$"+name)
+			}
+			return asWritten(name)
+		}
 	}
 	w.hidden, w.result.Report, problem = resolver.Fill(&w.plan, filling)
+	w.result.Report.Later = later
 	w.result.Exchange.Unresolved = w.result.Report.Unresolved
 	if problem != nil {
 		problem.Message = w.plan.Path + ": " + problem.Message
@@ -467,9 +483,70 @@ func pass(r *Runner, w *work) *model.Problem {
 	if w.plan.Auth.Type == "oauth2" {
 		secrets = append(slices.Clone(secrets), accessTokenName)
 	}
-	decision := r.release(&w.plan, &w.hidden, secrets, w.home)
+	home := w.home
+	if w.request.Path == adHocPath {
+		home = r.homeOfOneOff(&w.plan, secrets)
+	}
+	decision := r.release(&w.plan, &w.hidden, secrets, home)
 	w.result.Exchange.Gate = &decision
 	return blocked(decision)
+}
+
+// asWritten leaves a dynamic variable in place, for when nothing is sent.
+func asWritten(name string) (string, bool) { return "{{$" + name + "}}", true }
+
+func secretsIn(plan *model.Plan, known []string) []string {
+	names := slices.Clone(known)
+	for _, field := range resolver.Fields(plan) {
+		for _, name := range gate.Handles(*field) {
+			if !slices.Contains(names, name) {
+				names = append(names, name)
+			}
+		}
+	}
+	return names
+}
+
+// homeOfOneOff gives a request that is not in the collection a home, and so the use of secrets, only when
+// every secret it carries is one the collection's own requests already send to that same host.
+func (r *Runner) homeOfOneOff(plan *model.Plan, known []string) string {
+	secrets := secretsIn(plan, known)
+	target, err := url.Parse(plan.URL)
+	if len(secrets) == 0 || err != nil {
+		return ""
+	}
+	sentTo := r.sentTo()
+	for _, name := range secrets {
+		if !slices.Contains(sentTo[name], target.Host) {
+			return ""
+		}
+	}
+	return target.Host
+}
+
+// sentTo is, for each secret, the hosts the saved requests send it to, worked out from the files alone.
+func (r *Runner) sentTo() map[string][]string {
+	hosts := map[string][]string{}
+	paths, _ := r.ws.Requests("")
+	filling := r.filling
+	filling.Dynamic = asWritten
+	for _, path := range paths {
+		request, folders, err := r.ws.Request(path)
+		if err != nil {
+			continue
+		}
+		w := &work{request: request, folders: folders}
+		if merge(r, w) != nil || w.home == "" {
+			continue
+		}
+		_, report, _ := resolver.Fill(&w.plan, filling)
+		for _, name := range secretsIn(&w.plan, report.Secrets) {
+			if !slices.Contains(hosts[name], w.home) {
+				hosts[name] = append(hosts[name], w.home)
+			}
+		}
+	}
+	return hosts
 }
 
 func blocked(d model.Decision) *model.Problem {
@@ -482,14 +559,7 @@ func blocked(d model.Decision) *model.Problem {
 // release puts a filled plan to the Gate and, when it is allowed, swaps each handle for its secret.
 // secrets are the names already known to be in the plan; hidden is the copy that is shown.
 func (r *Runner) release(plan, hidden *model.Plan, secrets []string, home string) model.Decision {
-	secrets = slices.Clone(secrets)
-	for _, field := range resolver.Fields(plan) {
-		for _, name := range gate.Handles(*field) {
-			if !slices.Contains(secrets, name) {
-				secrets = append(secrets, name)
-			}
-		}
-	}
+	secrets = secretsIn(plan, secrets)
 	decision := r.gate.Check(gate.Request{Method: plan.Method, URL: plan.URL, Environment: r.envName, Secrets: secrets, Home: home})
 	if !decision.Allowed {
 		return decision

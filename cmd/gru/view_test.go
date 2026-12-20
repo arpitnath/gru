@@ -251,3 +251,24 @@ func TestIdeasCanBeSwitchedOffForMeasuring(t *testing.T) {
 		t.Fatalf("without the budget the whole body should print; got %d bytes", out.Len())
 	}
 }
+
+func TestExplainLeavesDynamicVariablesForTheRealSend(t *testing.T) {
+	c, _ := newCollection(t, users(2))
+	addRequest(t, c, "fresh", "info:\n  name: r\n  type: http\n\nhttp:\n  method: GET\n  url: \"{{host}}/users?ref={{$guid}}\"\n")
+	out, code := c.run("explain", "fresh", "-e", "local")
+	if code != 0 || !strings.Contains(out, "/users?ref={{$guid}}") || !strings.Contains(out, "filled when the request is sent: $guid") {
+		t.Fatalf("exit %d:\n%s", code, out)
+	}
+	if out, code := c.run("run", "fresh", "-e", "local"); code != 0 || strings.Contains(out, "$guid") {
+		t.Fatalf("a real send should fill it: exit %d\n%s", code, out)
+	}
+}
+
+func TestHelpShowsAProgramAsAFileFirst(t *testing.T) {
+	c, _ := newCollection(t, users(2))
+	out, _ := c.run("--help")
+	file, stdin := strings.Index(out, "gru eval count.js"), strings.Index(out, "gru eval -")
+	if file < 0 || (stdin >= 0 && stdin < file) {
+		t.Fatalf("the help should show a program run from a file before any other way:\n%s", out)
+	}
+}
