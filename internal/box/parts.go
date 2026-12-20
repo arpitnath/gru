@@ -24,12 +24,13 @@ type Parts struct {
 	Dynamic bool
 }
 
-func (p Parts) bytecode() [][]byte {
-	parts := [][]byte{brunoPart}
-	if p.Libs {
+// missingFrom is the bytecode of the parts p asks for that loaded does not have yet.
+func (p Parts) missingFrom(loaded Parts) [][]byte {
+	var parts [][]byte
+	if p.Libs && !loaded.Libs {
 		parts = append(parts, libsPart)
 	}
-	if p.Dynamic {
+	if p.Dynamic && !loaded.Dynamic {
 		parts = append(parts, dynamicPart)
 	}
 	return parts

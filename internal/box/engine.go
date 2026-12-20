@@ -90,6 +90,7 @@ type Engine struct {
 	host     map[string]HostFunc
 	deadline time.Time
 	timedOut bool
+	loaded   Parts
 }
 
 // Start loads the parts a request needs and sets up its request and variables. host is the table of
@@ -111,15 +112,26 @@ func Start(ctx Context, parts Parts, host map[string]HostFunc) (*Engine, error) 
 	if _, err := vm.Eval(before, quickjs.EvalGlobal); err != nil {
 		return nil, err
 	}
-	for _, part := range parts.bytecode() {
-		if _, err := vm.EvalBytecode(part); err != nil {
-			return nil, err
-		}
+	if _, err := vm.EvalBytecode(brunoPart); err != nil {
+		return nil, err
 	}
 	if _, err := vm.Eval(prelude, quickjs.EvalGlobal); err != nil {
 		return nil, err
 	}
-	return e, e.call("__setup", ctx)
+	return e, e.Reuse(ctx, parts)
+}
+
+// Reuse readies the engine for another request: it loads any part this request needs that is not loaded
+// yet, removes whatever the last request's scripts left on the global object, and sets up the new request.
+func (e *Engine) Reuse(ctx Context, parts Parts) error {
+	e.arm(scriptLimit)
+	for _, part := range parts.missingFrom(e.loaded) {
+		if _, err := e.vm.EvalBytecode(part); err != nil {
+			return err
+		}
+	}
+	e.loaded = Parts{Libs: e.loaded.Libs || parts.Libs, Dynamic: e.loaded.Dynamic || parts.Dynamic}
+	return e.call("__setup", ctx)
 }
 
 func (e *Engine) Close() { e.vm.Close() }

@@ -21,6 +21,11 @@ type Journal struct {
 	dir   string
 	keep  int
 	first int
+	// last is the highest id this process has written, so the next one needs no look at the folder.
+	last int
+	// cache is the index as read once by this process, with its own writes added.
+	cache  []Line
+	loaded bool
 }
 
 // Open returns the journal of the collection at root. Nothing is created until the first write.
@@ -87,12 +92,28 @@ func (j *Journal) Write(ex *model.Exchange, body []byte) error {
 	if err := j.appendLine(lineOf(*ex)); err != nil {
 		return err
 	}
-	return j.prune()
+	// Pruning lists the whole folder, so it is done now and then, not on every write.
+	if ex.ID%max(1, j.keep/8) == 0 {
+		return j.prune()
+	}
+	return nil
+}
+
+// nextID is where to start looking for a free id: after this process's last write, or after the last line
+// of the index, or, when there is no usable index, after the highest file in the folder.
+func (j *Journal) nextID() int {
+	if j.last > 0 {
+		return j.last + 1
+	}
+	if id := j.lastIndexed(); id > 0 {
+		return id + 1
+	}
+	return j.LastID() + 1
 }
 
 // claim takes the next id by creating its file. Another gru writing at the same moment takes a different one.
 func (j *Journal) claim(ex *model.Exchange) (*os.File, error) {
-	for id := j.LastID() + 1; ; id++ {
+	for id := j.nextID(); ; id++ {
 		file, err := os.OpenFile(j.exchangeFile(id), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 		if errors.Is(err, fs.ErrExist) {
 			continue
@@ -100,7 +121,7 @@ func (j *Journal) claim(ex *model.Exchange) (*os.File, error) {
 		if err != nil {
 			return nil, err
 		}
-		ex.ID = id
+		ex.ID, j.last = id, id
 		return file, nil
 	}
 }

@@ -48,6 +48,8 @@ type Runner struct {
 	checks      []model.Assertion
 	filling     resolver.Options
 	boxStarts   int
+	// spare is an engine a finished request left behind, ready for the next one.
+	spare *box.Engine
 
 	store   *session.Store
 	loaded  map[string]any
@@ -158,9 +160,7 @@ func (r *Runner) execute(w *work) Result {
 	if ex.Problem != nil && ex.Problem.Class == model.BlockedByGate {
 		ex.State = model.Blocked
 	}
-	if w.engine != nil {
-		w.engine.Close()
-	}
+	r.giveBack(w.engine, ex.Problem)
 	for name := range r.runtime {
 		if !slices.Contains(before, name) {
 			ex.Set = append(ex.Set, name)
@@ -213,16 +213,39 @@ func startBox(r *Runner, w *work) *model.Problem {
 		return nil
 	}
 	scripts := slices.Concat(w.plan.Before, w.plan.After, w.plan.Tests)
-	engine, err := box.Start(box.Context{
+	ctx := box.Context{
 		Vars: r.asScriptsSee(w.plan.Scopes), Req: boxRequest(w.plan), ProcessEnv: r.processEnvironment(),
 		EnvName: r.envName, CollectionName: r.collection.Name, Cwd: r.ws.Root,
-	}, box.Parts{Libs: box.UsesLibraries(scripts...), Dynamic: dynamic}, map[string]box.HostFunc{"send": r.hostSend(nil)})
+	}
+	parts := box.Parts{Libs: box.UsesLibraries(scripts...), Dynamic: dynamic}
+	// The spare is taken, not shared: a request that a script makes while this one runs finds none and
+	// starts its own engine.
+	if engine := r.spare; engine != nil {
+		r.spare = nil
+		if err := engine.Reuse(ctx, parts); err == nil {
+			w.engine = engine
+			return nil
+		}
+		engine.Close()
+	}
+	engine, err := box.Start(ctx, parts, map[string]box.HostFunc{"send": r.hostSend(nil)})
 	if err != nil {
 		return model.Problemf(model.Refused, "the script engine did not start: %v", err)
 	}
 	r.boxStarts++
 	w.engine = engine
 	return nil
+}
+
+// giveBack keeps a request's engine for the next request when the request went through cleanly.
+func (r *Runner) giveBack(engine *box.Engine, problem *model.Problem) {
+	switch {
+	case engine == nil:
+	case problem == nil && r.spare == nil:
+		r.spare = engine
+	default:
+		engine.Close()
+	}
 }
 
 func boxRequest(p model.Plan) box.Request {

@@ -55,7 +55,17 @@
     });
   }
 
+  // What is on the global object once gru and its parts are loaded. Anything a script adds beyond this is
+  // removed before the next request, so one request's script cannot leave something for the next.
+  var kept = null;
+  function clearGlobals(partsLoaded) {
+    var names = Object.getOwnPropertyNames(globalThis);
+    if (kept === null || partsLoaded !== kept.parts) { kept = { names: new Set(names), parts: partsLoaded }; return; }
+    names.forEach(function (name) { if (!kept.names.has(name)) delete globalThis[name]; });
+  }
+
   globalThis.__setup = function (ctx) {
+    clearGlobals(!!globalThis.requireObject + '/' + !!globalThis.__faker);
     S = ctx; S.results = []; S.logs = []; S.error = null; S.failed = false; S.done = true; S.out = null;
     S.vars.env.__name__ = S.envName;
     // gru has no workspace environments. What a script sets as global lasts for this request only.

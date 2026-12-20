@@ -75,6 +75,10 @@ func (r *Runner) keep(req *http.Request, reply transport.Reply, ex *model.Exchan
 
 // Close saves what this call changed. A call that changed nothing writes nothing.
 func (r *Runner) Close() error {
+	if r.spare != nil {
+		r.spare.Close()
+		r.spare = nil
+	}
 	changes := r.changes
 	changes.Set = map[string]any{}
 	for name, value := range r.runtime {

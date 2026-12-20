@@ -208,3 +208,34 @@ func TestExchangesOfOneCallShareARun(t *testing.T) {
 		t.Fatal("c had no earlier exchange")
 	}
 }
+
+func TestNextIDSurvivesALostIndex(t *testing.T) {
+	dir := t.TempDir()
+	first := Open(dir)
+	for range 3 {
+		first.Write(exchange("a", 200, true), nil)
+	}
+	os.Remove(first.indexFile())
+	next := exchange("a", 200, true)
+	if err := Open(dir).Write(next, nil); err != nil || next.ID != 4 {
+		t.Fatalf("after the index was lost the next id was r%d, %v; want r4", next.ID, err)
+	}
+}
+
+func TestSameBodyIsFoundFromThisCallAndAnEarlierOne(t *testing.T) {
+	dir := t.TempDir()
+	earlier := exchange("a", 200, true)
+	Open(dir).Write(earlier, []byte("same"))
+	j := Open(dir)
+	one, two := exchange("a", 200, true), exchange("a", 200, true)
+	j.Write(one, []byte("different"))
+	j.Write(two, []byte("same"))
+	if id, ok := j.SameBody("a", "local", two.Response.BodyHash, two.ID); !ok || id != earlier.ID {
+		t.Fatalf("same body as r%d, %v; want r%d from the earlier call", id, ok, earlier.ID)
+	}
+	three := exchange("a", 200, true)
+	j.Write(three, []byte("different"))
+	if id, ok := j.SameBody("a", "local", three.Response.BodyHash, three.ID); !ok || id != one.ID {
+		t.Fatalf("same body as r%d, %v; want r%d from this call", id, ok, one.ID)
+	}
+}

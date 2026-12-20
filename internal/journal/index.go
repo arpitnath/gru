@@ -56,13 +56,47 @@ func (j *Journal) appendLine(l Line) error {
 		return err
 	}
 	defer f.Close()
-	_, err = f.Write(append(record, '\n'))
-	return err
+	if _, err = f.Write(append(record, '\n')); err != nil {
+		return err
+	}
+	if j.loaded {
+		j.cache = append(j.cache, l)
+	}
+	return nil
 }
 
+// lastIndexed is the id on the last line of the index, read from the end of the file.
+func (j *Journal) lastIndexed() int {
+	f, err := os.Open(j.indexFile())
+	if err != nil {
+		return 0
+	}
+	defer f.Close()
+	const tail = 4096
+	info, err := f.Stat()
+	if err != nil {
+		return 0
+	}
+	buf := make([]byte, min(tail, info.Size()))
+	if _, err := f.ReadAt(buf, info.Size()-int64(len(buf))); err != nil {
+		return 0
+	}
+	buf = bytes.TrimRight(buf, "\n")
+	var l Line
+	if json.Unmarshal(buf[bytes.LastIndexByte(buf, '\n')+1:], &l) != nil {
+		return 0
+	}
+	return l.ID
+}
+
+// lines is the index. It is read from disk once per process.
 func (j *Journal) lines() ([]Line, error) {
+	if j.loaded {
+		return j.cache, nil
+	}
 	raw, err := os.ReadFile(j.indexFile())
 	if err != nil && len(j.ids()) == 0 {
+		j.loaded = true
 		return nil, nil
 	}
 	var lines []Line
@@ -78,6 +112,7 @@ func (j *Journal) lines() ([]Line, error) {
 		lines = append(lines, l)
 	}
 	if !damaged {
+		j.cache, j.loaded = lines, true
 		return lines, nil
 	}
 	if err := j.Rebuild(); err != nil {
@@ -101,6 +136,7 @@ func (j *Journal) Rebuild() error {
 	if err := os.WriteFile(tmp, out.Bytes(), 0o600); err != nil {
 		return err
 	}
+	j.cache, j.loaded = nil, false
 	return os.Rename(tmp, j.indexFile())
 }
 
