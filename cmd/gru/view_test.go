@@ -243,6 +243,12 @@ func TestIdeasCanBeSwitchedOffForMeasuring(t *testing.T) {
 	if out, _ := run("", "--help"); !strings.Contains(out, "gru eval") {
 		t.Fatal("the normal help lost its programs")
 	}
+	if out, _ := run("programs", "help", "all"); strings.Contains(out, "eval") || strings.Contains(out, "program") {
+		t.Fatalf("the full help without programs still mentions them:\n%s", out)
+	}
+	if out, code := run("programs", "help", "eval"); code != 2 {
+		t.Fatalf("help on programs while they are off: exit %d, %q", code, out)
+	}
 	big := `{"items":[` + strings.Repeat(`{"id":1,"email":"someone@example.test"},`, 600) + `{"id":2}]}`
 	c2, _ := newCollection(t, func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, big) })
 	var out, errOut bytes.Buffer
@@ -266,9 +272,53 @@ func TestExplainLeavesDynamicVariablesForTheRealSend(t *testing.T) {
 
 func TestHelpShowsAProgramAsAFileFirst(t *testing.T) {
 	c, _ := newCollection(t, users(2))
-	out, _ := c.run("--help")
+	out, _ := c.run("help", "eval")
 	file, stdin := strings.Index(out, "gru eval count.js"), strings.Index(out, "gru eval -")
 	if file < 0 || (stdin >= 0 && stdin < file) {
 		t.Fatalf("the help should show a program run from a file before any other way:\n%s", out)
+	}
+}
+
+func TestDefaultHelpIsShortAndPointsToTheRest(t *testing.T) {
+	c, _ := newCollection(t, users(2))
+	out, code := c.run("--help")
+	if code != 0 || len(out) > 1700 {
+		t.Fatalf("exit %d, the default help is %d bytes; it is read on every turn and should stay under 1700", code, len(out))
+	}
+	for _, want := range []string{"gru find", "gru explain", "gru run", "gru send", "gru body", "gru eval", "-p <path>", "-x '<check>'", "--until", "--follow", "-e <env>", "-v k=v", "gru help run"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the default help does not mention %q", want)
+		}
+	}
+	if again, _ := c.run("help"); again != out {
+		t.Error("gru help and gru --help differ")
+	}
+}
+
+func TestEveryFlagIsExplainedSomewhere(t *testing.T) {
+	c, _ := newCollection(t, users(2))
+	all, _ := c.run("help", "all")
+	flags, _ := c.run("help", "flags")
+	for _, flag := range []string{"-e <env>", "-v k=v", "-s <name>", "--fresh", "--failed", "--parallel", "-p <path>", "-x '<check>'", "-H 'k: v'", "-d <text>", "--max", "-o json", "--limit", "--until", "--follow", "--count", "--where", "--insecure", "--expand-runtime", "-C <dir>"} {
+		if !strings.Contains(all, flag) || !strings.Contains(flags, flag) {
+			t.Errorf("%q is missing from gru help all or gru help flags", flag)
+		}
+	}
+}
+
+func TestHelpByTopicAndByCommand(t *testing.T) {
+	c, _ := newCollection(t, users(2))
+	for topic, want := range map[string]string{"run": "gru send <METHOD> <url>", "look": "gru diff <id> [id]", "eval": "In a program:", "policy": "policy.yml", "flags": "--parallel"} {
+		if out, code := c.run("help", topic); code != 0 || !strings.Contains(out, want) {
+			t.Errorf("gru help %s: exit %d, missing %q in:\n%s", topic, code, want, out)
+		}
+	}
+	byCommand, _ := c.run("body", "--help")
+	byTopic, _ := c.run("help", "look")
+	if byCommand != byTopic {
+		t.Errorf("gru body --help should be the help on looking:\n%s", byCommand)
+	}
+	if out, code := c.run("help", "nothing"); code != 2 || !strings.Contains(out, "Topics:") {
+		t.Errorf("an unknown topic: exit %d, %q", code, out)
 	}
 }
