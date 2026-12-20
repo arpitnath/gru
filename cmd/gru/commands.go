@@ -178,10 +178,7 @@ func runRequests(o options, _ io.Reader, v *view) error {
 		}
 		paths = append(paths, arg)
 	}
-	var results []runner.Result
-	for _, path := range paths {
-		results = append(results, r.Run(path))
-	}
+	results := r.RunAll(paths, o.parallel)
 	v.mask, v.parts = r.Mask, o.parts
 	v.saved(r)
 	return v.results(results, r)

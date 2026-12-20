@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -31,9 +32,13 @@ func guardedSetup(t *testing.T, policy string, files map[string]string, handler 
 	t.Helper()
 	t.Setenv("API_KEY", secretValue)
 	g := guarded{got: &http.Header{}, otherHits: &atomic.Int32{}, otherGot: &http.Header{}}
+	// Requests sent together arrive together, so the record of the last headers seen needs a lock.
+	var seen sync.Mutex
 	g.other = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		g.otherHits.Add(1)
+		seen.Lock()
 		*g.otherGot = r.Header.Clone()
+		seen.Unlock()
 	}))
 	t.Cleanup(g.other.Close)
 
@@ -43,7 +48,9 @@ func guardedSetup(t *testing.T, policy string, files map[string]string, handler 
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
+		seen.Lock()
 		*g.got = r.Header.Clone()
+		seen.Unlock()
 		handler(w, r)
 	}))
 	t.Cleanup(server.Close)

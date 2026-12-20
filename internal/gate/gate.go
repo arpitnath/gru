@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 
 	"github.com/arpitnath/gru/internal/model"
@@ -18,7 +19,9 @@ type Gate struct {
 	path   string
 	broken error
 	vault  *Vault
-	sent   int
+	// counting guards sent: redirects of requests sent together are checked at the same time.
+	counting sync.Mutex
+	sent     int
 }
 
 // Request is what the Gate needs to know about a request before it leaves.
@@ -94,6 +97,8 @@ func (g *Gate) Check(r Request) Decision {
 		return block("To allow it, a human adds "+host+" under secrets."+name+".hosts in "+g.path,
 			"the secret %s may not be sent to %s: it belongs to the host of the request it was written for", name, target.Host)
 	}
+	g.counting.Lock()
+	defer g.counting.Unlock()
 	if g.sent >= g.policy.Ceiling {
 		return block(edit, "this run has reached its ceiling of %d requests", g.policy.Ceiling)
 	}

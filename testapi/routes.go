@@ -16,6 +16,8 @@ type config struct {
 	password string
 	faults   bool
 	jobDelay time.Duration
+	// latency is how long every request waits before it is answered, as a server far away would take.
+	latency  time.Duration
 	tokenTTL time.Duration
 }
 
@@ -101,6 +103,7 @@ func (w *statusWriter) WriteHeader(code int) {
 }
 
 func (s *server) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
+	time.Sleep(s.cfg.latency)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 

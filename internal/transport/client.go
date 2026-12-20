@@ -26,11 +26,18 @@ var contentTypes = map[string]string{"json": "application/json", "xml": "applica
 
 // Client sends requests. Every connection it makes, and every redirect it follows, is put to the Gate.
 type Client struct {
-	http        *http.Client
-	gate        *gate.Gate
+	http *http.Client
+	gate *gate.Gate
+}
+
+// sending is what a redirect needs to know about the request it belongs to. It travels in the request's
+// context, so requests sent at the same time each keep their own.
+type sending struct {
 	environment string
 	secret      []string
 }
+
+type sendingKey struct{}
 
 // New returns a client whose cookies and connections last for one invocation.
 func New(g *gate.Gate) *Client {
@@ -50,11 +57,12 @@ func (c *Client) redirect(req *http.Request, via []*http.Request) error {
 	if len(via) >= 10 {
 		return errors.New("stopped after 10 redirects")
 	}
-	if d := c.gate.Check(gate.Request{Method: req.Method, URL: req.URL.String(), Environment: c.environment}); !d.Allowed {
+	s, _ := req.Context().Value(sendingKey{}).(sending)
+	if d := c.gate.Check(gate.Request{Method: req.Method, URL: req.URL.String(), Environment: s.environment}); !d.Allowed {
 		return &gate.Blocked{Decision: d}
 	}
 	if req.URL.Host != via[0].URL.Host {
-		for _, name := range c.secret {
+		for _, name := range s.secret {
 			req.Header.Del(name)
 		}
 	}
@@ -166,7 +174,7 @@ func Describe(req *http.Request, text string, plan model.Plan) model.Sent {
 // Send sends the request. secretHeaders are the headers that carry a secret. left reports whether the
 // request had gone out when a failure happened: the difference between "not sent" and "sent, no reply".
 func (c *Client) Send(req *http.Request, environment string, secretHeaders []string) (reply Reply, left bool, problem *model.Problem) {
-	c.environment, c.secret = environment, secretHeaders
+	req = req.WithContext(context.WithValue(req.Context(), sendingKey{}, sending{environment, secretHeaders}))
 	trace := &httptrace.ClientTrace{WroteRequest: func(httptrace.WroteRequestInfo) { left = true }}
 	req = req.WithContext(httptrace.WithClientTrace(req.Context(), trace))
 

@@ -4,12 +4,14 @@ package runner
 import (
 	"context"
 	"maps"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/arpitnath/gru/internal/box"
 	"github.com/arpitnath/gru/internal/gate"
@@ -109,6 +111,17 @@ type work struct {
 	result  Result
 	// libraries is whether this request's scripts use a library, whose state they could change.
 	libraries bool
+
+	// The request as built, and what sending it gave.
+	req     *http.Request
+	secret  []string
+	reply   transport.Reply
+	left    bool
+	failure *model.Problem
+
+	// What existed before this request, to tell afterwards what it added.
+	before []string
+	noted  int
 }
 
 type step func(*Runner, *work) *model.Problem
@@ -116,7 +129,12 @@ type step func(*Runner, *work) *model.Problem
 // life is the steps of one request, in order. A script may make a request of its own, which goes through the
 // same steps, so this is a function and not a variable that would refer to itself.
 func life() []step {
-	return []step{merge, startBox, beforeScripts, resolve, pass, authorize, send, afterResponse}
+	return append(ready(), send, afterResponse)
+}
+
+// ready is the steps that take a request up to the point where it can go out.
+func ready() []step {
+	return []step{merge, startBox, beforeScripts, resolve, pass, authorize, prepare}
 }
 
 // Run runs a saved request by its path in the collection.
@@ -150,34 +168,115 @@ func (r *Runner) Explain(path string) (model.Sent, resolver.Report, error) {
 }
 
 func (r *Runner) execute(w *work) Result {
+	r.start(w)
+	r.through(w, life())
+	return r.finish(w)
+}
+
+func (r *Runner) start(w *work) {
 	ex := &w.result.Exchange
 	ex.Path, ex.FileHash, ex.Environment, ex.State = w.request.Path, w.request.Hash, r.envName, model.NotSent
-	before := slices.Collect(maps.Keys(r.runtime))
-	noted := len(r.changes.Created)
+	w.before, w.noted = slices.Collect(maps.Keys(r.runtime)), len(r.changes.Created)
+}
 
-	for _, s := range life() {
-		if ex.Problem = s(r, w); ex.Problem != nil {
-			break
+// through takes a request through steps, stopping at the first problem.
+func (r *Runner) through(w *work, steps []step) {
+	for _, s := range steps {
+		if w.result.Exchange.Problem = s(r, w); w.result.Exchange.Problem != nil {
+			return
 		}
 	}
+}
+
+// finish records the exchange, whatever state the request reached.
+func (r *Runner) finish(w *work) Result {
+	ex := &w.result.Exchange
 	if ex.Problem != nil && ex.Problem.Class == model.BlockedByGate {
 		ex.State = model.Blocked
 	}
 	r.giveBack(w, ex.Problem)
 	for name := range r.runtime {
-		if !slices.Contains(before, name) {
+		if !slices.Contains(w.before, name) {
 			ex.Set = append(ex.Set, name)
 		}
 	}
 	slices.Sort(ex.Set)
 	w.result.NotRecorded = r.journal.Write(ex, w.result.Body)
-	for i := noted; i < len(r.changes.Created); i++ {
+	for i := w.noted; i < len(r.changes.Created); i++ {
 		r.changes.Created[i].Exchange = ex.ID
 	}
 	if len(w.result.Body) > 0 && w.result.NotRecorded == nil {
 		w.result.SameAs, _ = r.journal.SameBody(ex.Path, ex.Environment, ex.Response.BodyHash, ex.ID)
 	}
 	return w.result
+}
+
+// RunAll runs requests in the order given. With together above one, neighbours that only read and run no
+// script are sent at the same time, at most that many at once. Every other request waits its turn, and the
+// results are recorded in the order given either way.
+func (r *Runner) RunAll(paths []string, together int) []Result {
+	var results []Result
+	var batch []*work
+	flush := func() {
+		results = append(results, r.runTogether(batch, together)...)
+		batch = nil
+	}
+	for _, path := range paths {
+		request, folders, err := r.ws.Request(path)
+		if err != nil {
+			flush()
+			results = append(results, Result{Exchange: model.Exchange{Path: path, State: model.NotSent, Problem: asProblem(err)}})
+			continue
+		}
+		w := &work{request: request, folders: folders}
+		if together > 1 && r.independent(w) {
+			batch = append(batch, w)
+			continue
+		}
+		flush()
+		results = append(results, r.execute(w))
+	}
+	flush()
+	return results
+}
+
+// independent reports whether a request can be sent alongside its neighbours: it only reads, nothing of its
+// runs in the script engine, and its auth is a header it already has.
+func (r *Runner) independent(w *work) bool {
+	if merge(r, w) != nil || writes(w.plan.Method) || needsEngine(&w.plan) {
+		return false
+	}
+	return slices.Contains([]string{"", "none", "basic", "bearer", "apikey"}, w.plan.Auth.Type)
+}
+
+func (r *Runner) runTogether(batch []*work, together int) []Result {
+	for _, w := range batch {
+		r.start(w)
+		r.through(w, ready())
+	}
+	var waiting sync.WaitGroup
+	slots := make(chan struct{}, together)
+	for _, w := range batch {
+		if w.result.Exchange.Problem != nil {
+			continue
+		}
+		waiting.Add(1)
+		go func() {
+			defer waiting.Done()
+			slots <- struct{}{}
+			r.deliver(w)
+			<-slots
+		}()
+	}
+	waiting.Wait()
+	results := make([]Result, 0, len(batch))
+	for _, w := range batch {
+		if w.result.Exchange.Problem == nil {
+			r.through(w, []step{receive, afterResponse})
+		}
+		results = append(results, r.finish(w))
+	}
+	return results
 }
 
 func asProblem(err error) *model.Problem {
@@ -352,40 +451,57 @@ func resolve(r *Runner, w *work) *model.Problem {
 	return problem
 }
 
-func send(r *Runner, w *work) *model.Problem {
-	ctx, cancel := context.WithTimeout(context.Background(), transport.Timeout(w.plan))
-	defer cancel()
-	req, _, problem := transport.Build(ctx, w.plan)
+// prepare builds the request as it will go out, and describes it for the record.
+func prepare(r *Runner, w *work) *model.Problem {
+	req, _, problem := transport.Build(context.Background(), w.plan)
 	if problem != nil {
 		return problem
 	}
+	if shown, shownText, problem := transport.Build(context.Background(), w.hidden); problem == nil {
+		w.result.Exchange.Sent = transport.Describe(shown, shownText, w.hidden)
+	}
+	w.req, w.secret = req, secretHeaders(w.plan, w.hidden)
+	return nil
+}
+
+// deliver sends the prepared request and waits for the reply. It touches nothing but this request's own
+// work, so several can be delivered at once.
+func (r *Runner) deliver(w *work) {
+	ctx, cancel := context.WithTimeout(context.Background(), transport.Timeout(w.plan))
+	defer cancel()
+	req := w.req.WithContext(ctx)
+	w.reply, w.left, w.failure = r.client.Send(req, r.envName, w.secret)
+	if again, challenged := transport.Answer(req, w.reply, w.plan.Auth); w.failure == nil && challenged {
+		w.reply, w.left, w.failure = r.client.Send(again, r.envName, append(w.secret, "Authorization"))
+	}
+}
+
+// receive records what delivering the request gave.
+func receive(r *Runner, w *work) *model.Problem {
 	ex := &w.result.Exchange
-	if shown, shownText, problem := transport.Build(ctx, w.hidden); problem == nil {
-		ex.Sent = transport.Describe(shown, shownText, w.hidden)
-	}
-	if w.dry {
-		return nil
-	}
-	secret := secretHeaders(w.plan, w.hidden)
-	reply, left, problem := r.client.Send(req, r.envName, secret)
-	if again, challenged := transport.Answer(req, reply, w.plan.Auth); problem == nil && challenged {
-		reply, left, problem = r.client.Send(again, r.envName, append(secret, "Authorization"))
-	}
-	if problem != nil && problem.Class == model.BlockedByGate {
-		ex.Gate = &model.Decision{Rule: strings.TrimPrefix(problem.Message, "blocked: "), Fix: problem.Fix}
-	}
-	if problem != nil {
-		if left {
+	if problem := w.failure; problem != nil {
+		if problem.Class == model.BlockedByGate {
+			ex.Gate = &model.Decision{Rule: strings.TrimPrefix(problem.Message, "blocked: "), Fix: problem.Fix}
+		}
+		if w.left {
 			ex.State = model.SentNoReply
 		}
 		problem.Message = w.plan.Path + ": " + problem.Message
 		return problem
 	}
-	ex.State, ex.Millis = model.Completed, reply.Millis
-	r.keep(req, reply, ex)
-	ex.Response = model.Response{Status: reply.Status, StatusText: reply.StatusText, Headers: reply.Headers, ContentType: contentType(reply.Headers)}
-	w.result.Body = reply.Body
+	ex.State, ex.Millis = model.Completed, w.reply.Millis
+	r.keep(w.req, w.reply, ex)
+	ex.Response = model.Response{Status: w.reply.Status, StatusText: w.reply.StatusText, Headers: w.reply.Headers, ContentType: contentType(w.reply.Headers)}
+	w.result.Body = w.reply.Body
 	return nil
+}
+
+func send(r *Runner, w *work) *model.Problem {
+	if w.dry {
+		return nil
+	}
+	r.deliver(w)
+	return receive(r, w)
 }
 
 func contentType(headers []model.Header) string {

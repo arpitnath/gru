@@ -17,6 +17,7 @@ func main() {
 	host := flag.String("host", "", "base URL written into the collection's environments (default http://127.0.0.1:<port>)")
 	format := flag.String("format", "yaml", "format of the written collection: yaml (OpenCollection), postman or hurl")
 	flag.BoolVar(&cfg.faults, "faults", false, "turn on the two planted faults")
+	flag.DurationVar(&cfg.latency, "latency", 0, "how long every request waits before it is answered")
 	flag.DurationVar(&cfg.jobDelay, "job-delay", cfg.jobDelay, "how long a job stays pending")
 	flag.DurationVar(&cfg.tokenTTL, "token-ttl", 0, "how long a login token lasts (0 means it does not expire)")
 	flag.Parse()

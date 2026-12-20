@@ -64,6 +64,8 @@ Flags
   -s <name>       use a named session, apart from the default one
   --fresh         ignore what is kept, for this call
   --failed        with run: only the requests that failed in the last call
+  --parallel <n>  with run: send up to n requests at once. Only neighbours that read and run no script go
+                  together; writes and scripted requests keep their place
   -p <path>       only this part of a body: items[0].id (repeatable). On run and send it prints the named
                   values in place of the body
   -x '<check>'    a check for this call, written as in a collection: -x 'res.status eq 200' (repeatable)
@@ -110,6 +112,7 @@ type options struct {
 	session   string
 	fresh     bool
 	failed    bool
+	parallel  int
 }
 
 func parse(args []string) (options, error) {
@@ -175,6 +178,12 @@ func parse(args []string) (options, error) {
 					return o, model.Problemf(model.Usage, "-v needs name=value, got %q", v)
 				}
 				o.variables[name] = val
+			}
+		case "--parallel":
+			if v, err = value(); err == nil {
+				if o.parallel, err = strconv.Atoi(v); err != nil || o.parallel < 1 {
+					return o, model.Problemf(model.Usage, "--parallel needs a number of 1 or more, got %q", v)
+				}
 			}
 		case "--limit":
 			if v, err = value(); err == nil {
