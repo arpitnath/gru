@@ -103,14 +103,49 @@ A request that breaks a rule is not sent, and gru exits with code 6.
 
 This is not a sandbox. An agent that can run other programs can go around gru.
 
-## Speed
+## Benchmarks
 
-One Mac, a local server, measured with hyperfine.
+Measured against three other command-line API clients: [bru](https://github.com/usebruno/bruno) 4.4.0,
+[Newman](https://github.com/postmanlabs/newman) 6.2.3 and [Hurl](https://hurl.dev) 8.1.0. Each tool ran the
+same 60 requests with the same 63 checks, written in its own format.
 
-| Case | gru | bru |
-|---|---|---|
-| One request with a check | 3.6 ms | 452 ms |
-| A folder of 60 requests | 23 ms | 526 ms |
+### The tools on their own
+
+One Apple-silicon Mac, a local server, timed with hyperfine over ten runs.
+
+| | gru | Hurl | Newman | bru |
+|---|---|---|---|---|
+| One request with a check | 4.3 ms | 8.0 ms | 233 ms | 434 ms |
+| 60 requests, server answers at once | 25 ms | 11 ms | 777 ms | 522 ms |
+| 60 requests, server takes 50 ms each | 470 ms | 286 ms | 4,186 ms | 3,918 ms |
+| Peak memory on the 60 requests | 19 MB | 13 MB | 165 MB | 211 MB |
+
+- The 50 ms row has gru sending eight at a time (`--parallel 8`) and Hurl sending in parallel, which is its
+  default in test mode. One at a time, both take about 3.2 seconds.
+- Hurl is the fastest here. It has its own file format and no scripting, so it cannot run an existing Bruno
+  or Postman collection. bru, Newman and gru can.
+
+### With a coding agent
+
+The same 20 tasks were given to a coding agent (Claude Sonnet) with each tool, three times each. Every tool
+got the same collection in its own format and was told only its own `--help` text. A script checked each answer.
+
+| Tool | Right answers | Tokens used | Turns |
+|---|---|---|---|
+| gru | 60 of 60 | 1,416,811 | 122 |
+| curl | 56 of 60 | 2,162,113 | 207 |
+| Hurl | 55 of 60 | 2,177,998 | 179 |
+| bru | 51 of 60 | 2,469,219 | 183 |
+| Newman | 51 of 60 | 2,597,930 | 157 |
+
+Read this with care:
+
+- The author of gru wrote 12 of the 20 tasks. The other 8 were written by a second agent that had not seen gru.
+- On a smaller model (Claude Haiku), gru was right less often than curl on those 8 tasks: 18 of 24 against 24 of 24.
+- No tool was given expert flags or a tuned prompt, so this is not each tool at its best.
+- Three runs per task is a small sample.
+
+The tasks, the runner and the test API are in `evals/` and `testapi/`.
 
 ## Not supported
 
