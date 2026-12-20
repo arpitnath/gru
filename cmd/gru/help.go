@@ -16,7 +16,8 @@ const short = `gru — run Bruno API collections (YAML). Output is bounded; ever
   gru send <METHOD> <url> [-H 'k: v'] [-d <json>]    send a request that is not in the collection
   gru body [id] -p <path>          a value from a stored response: gru body r7 -p 'items[0].id'
   gru log | head <id> | diff <id> [id] | state       look again at what happened, without sending
-` + shortEval + `
+` + shortEval + `  gru setup [file]                 print how an agent should use gru, or add it to CLAUDE.md or AGENTS.md
+
   -p <path>         print only this value of the response (repeatable): -p 'items[0].id'
   -x '<check>'      check this call: -x 'res.status eq 200'
   --until '<check>' send the last request again until it holds: --until 'res.body.status eq done'
@@ -72,6 +73,8 @@ Act
   gru run <request|folder>...  send in order. Later requests see earlier variables and cookies
   gru send <METHOD> <url>      send an ad hoc request
 ` + evalLine + `  gru reset                    forget what is kept between calls
+  gru setup [file]             print short instructions for an agent, or add them to a file it reads, such as
+                               CLAUDE.md or AGENTS.md. Run again, it replaces only its own block
 
   <request> is a path from the collection root, without extension: users/login
   <id> is an exchange id as printed, such as r7
@@ -129,7 +132,7 @@ func between(from, to string) string {
 
 // topicOf is the help topic that covers a command.
 var topicOf = map[string]string{
-	"run": "run", "send": "run", "reset": "run", "eval": "eval",
+	"run": "run", "send": "run", "reset": "run", "setup": "run", "eval": "eval",
 	"find": "look", "explain": "look", "log": "look", "head": "look", "body": "look", "diff": "look", "state": "look",
 }
 

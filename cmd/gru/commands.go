@@ -29,7 +29,7 @@ type command func(o options, stdin io.Reader, v *view) error
 
 var commands = map[string]command{
 	"find": find, "explain": explain, "log": logRecent, "head": head, "body": body, "diff": diff, "state": state,
-	"run": runRequests, "send": send, "eval": eval, "reset": reset,
+	"run": runRequests, "send": send, "eval": eval, "reset": reset, "setup": setup,
 }
 
 func exchangeID(arg string) (int, error) {

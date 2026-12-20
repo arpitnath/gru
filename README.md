@@ -60,11 +60,22 @@ gru log
 | `gru diff <id> [id]` | What differs between two responses |
 | `gru state`, `gru reset` | Show or clear what is kept between calls |
 | `gru eval <file>` | Run a short JavaScript program that makes several requests and returns one answer |
+| `gru setup [file]` | Print short instructions for an agent, or add them to a file it reads |
 
 A request is named by its path in the collection, without the extension: `auth/login`.
 Every request sent gets an id such as `r7`.
 
 `gru --help` is short. `gru help flags` lists every flag.
+
+## Tell your agent about it
+
+```bash
+gru setup CLAUDE.md      # or AGENTS.md
+```
+
+This adds a short block to the file: which commands to use, how to read a saved response again, and the
+environments in your collection. Running it again replaces that block and leaves the rest of the file alone.
+`gru setup` on its own only prints the block.
 
 ## More examples
 
