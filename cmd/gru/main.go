@@ -73,7 +73,13 @@ Flags
   -d <text> | -d @file | -d -   body: inline, file or stdin (send). JSON bodies get the JSON content type
   --max <bytes>   body bytes to print (default 2000). One call never prints more than 8000 bytes
   -o json         machine-readable result, without bodies
-` + limitLine + `  --insecure      do not verify TLS certificates
+` + limitLine + `  --until '<check>'  with run: send the last request again until the check holds, waiting --every <time>
+                  (default 1s) between tries, for at most --limit (default 2m): --until 'res.body.status eq done'
+  --follow v=<path>  with run: after each response set variable v from <path> and send again, until there is
+                  no value there: --follow page=res.body.next
+  --count <path>  with run: count the items of the list at <path>, over every page followed. Add
+                  --where '<field> <op> <value>' (repeatable) to count only matching items
+  --insecure      do not verify TLS certificates
   --expand-runtime  fill {{references}} inside values set while running, as Bruno does. Off by default,
                   because such a value may be text that came from a response
   -C <dir>        collection folder (default: the nearest one at or above the current folder)
@@ -113,10 +119,16 @@ type options struct {
 	fresh     bool
 	failed    bool
 	parallel  int
+	until     *model.Assertion
+	every     time.Duration
+	limitSet  bool
+	follow    string
+	count     string
+	where     []model.Assertion
 }
 
 func parse(args []string) (options, error) {
-	o := options{dir: ".", max: 2000, variables: map[string]any{}, limit: 30 * time.Second}
+	o := options{dir: ".", max: 2000, variables: map[string]any{}, limit: 30 * time.Second, every: time.Second, parallel: 1}
 	for i := 0; i < len(args); i++ {
 		flag := args[i]
 		value := func() (string, error) {
@@ -152,14 +164,32 @@ func parse(args []string) (options, error) {
 			o.data, err = value()
 		case "-C":
 			o.dir, err = value()
-		case "-x":
+		case "-x", "--until", "--where":
 			if v, err = value(); err == nil {
 				fields := strings.Fields(v)
 				if len(fields) < 2 {
-					return o, model.Problemf(model.Usage, "-x needs an expression and an operator, got %q", v).WithFix("Example: -x 'res.status eq 200'")
+					return o, model.Problemf(model.Usage, "%s needs an expression and an operator, got %q", flag, v).WithFix("Example: %s 'res.status eq 200'", flag)
 				}
-				o.checks = append(o.checks, model.Assertion{Expression: fields[0], Operator: fields[1], Value: strings.Join(fields[2:], " ")})
+				check := model.Assertion{Expression: fields[0], Operator: fields[1], Value: strings.Join(fields[2:], " ")}
+				switch flag {
+				case "-x":
+					o.checks = append(o.checks, check)
+				case "--until":
+					o.until = &check
+				default:
+					o.where = append(o.where, check)
+				}
 			}
+		case "--every":
+			if v, err = value(); err == nil {
+				if o.every, err = time.ParseDuration(v); err != nil {
+					return o, model.Problemf(model.Usage, "--every needs a duration such as 500ms or 5s, got %q", v)
+				}
+			}
+		case "--follow":
+			o.follow, err = value()
+		case "--count":
+			o.count, err = value()
 		case "-o":
 			if v, err = value(); err == nil {
 				if v != "json" {
@@ -190,6 +220,7 @@ func parse(args []string) (options, error) {
 				if o.limit, err = time.ParseDuration(v); err != nil {
 					return o, model.Problemf(model.Usage, "--limit needs a duration such as 30s or 2m, got %q", v)
 				}
+				o.limitSet = true
 			}
 		case "--max":
 			if v, err = value(); err == nil {

@@ -168,6 +168,32 @@ func shown(v any) (string, bool) {
 	return "", false
 }
 
+// compare decides one plain assertion. ok is false when it turns out not to be plain: the value read is a
+// list or an object, or an ordering is asked of something that is not a number.
+func compare(a model.Assertion, res received) (holds bool, left, right any, ok bool) {
+	if !looksPlain(a) {
+		return false, nil, nil, false
+	}
+	left, readable := found(a.Expression, res)
+	right, understood := expected(a.Value)
+	switch left.(type) {
+	case map[string]any, []any:
+		readable = false
+	}
+	if !readable || !understood {
+		return false, nil, nil, false
+	}
+	if a.Operator == "eq" || a.Operator == "neq" {
+		return (left == right) == (a.Operator == "eq"), left, right, true
+	}
+	l, leftIsNumber := left.(float64)
+	r, rightIsNumber := right.(float64)
+	if !leftIsNumber || !rightIsNumber {
+		return false, nil, nil, false
+	}
+	return map[string]bool{"gt": l > r, "gte": l >= r, "lt": l < r, "lte": l <= r}[a.Operator], left, right, true
+}
+
 // plainChecks decides a request's assertions without the script engine. ok is false as soon as one of them
 // is not certain to come out as Bruno's own code would decide and word it; then the engine runs them all.
 func plainChecks(assertions []model.Assertion, res received) (checks []model.Check, ok bool) {
@@ -175,30 +201,18 @@ func plainChecks(assertions []model.Assertion, res received) (checks []model.Che
 		if a.Disabled {
 			continue
 		}
-		if !looksPlain(a) {
+		holds, left, right, decided := compare(a, res)
+		if !decided {
 			return nil, false
 		}
-		left, readable := found(a.Expression, res)
-		right, understood := expected(a.Value)
-		leftText, leftShown := shown(left)
-		rightText, rightShown := shown(right)
-		if !readable || !understood || !leftShown || !rightShown {
-			return nil, false
-		}
-		var holds bool
-		switch a.Operator {
-		case "eq", "neq":
-			holds = (left == right) == (a.Operator == "eq")
-		default:
-			l, leftIsNumber := left.(float64)
-			r, rightIsNumber := right.(float64)
-			if !leftIsNumber || !rightIsNumber {
+		check := model.Check{Kind: "assert", Name: checkName(a), OK: holds}
+		if !holds {
+			// A failure is worded as Bruno words it, which is certain only for simple values.
+			leftText, leftShown := shown(left)
+			rightText, rightShown := shown(right)
+			if !leftShown || !rightShown {
 				return nil, false
 			}
-			holds = map[string]bool{"gt": l > r, "gte": l >= r, "lt": l < r, "lte": l <= r}[a.Operator]
-		}
-		check := model.Check{Kind: "assert", Name: strings.TrimSpace(a.Expression + " " + strings.TrimSpace(a.Operator+" "+a.Value)), OK: holds}
-		if !holds {
 			check.Found = "expected " + leftText + " " + said[a.Operator] + " " + rightText
 		}
 		checks = append(checks, check)

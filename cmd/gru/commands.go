@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -177,6 +178,9 @@ func runRequests(o options, _ io.Reader, v *view) error {
 			continue
 		}
 		paths = append(paths, arg)
+	}
+	if o.until != nil || o.follow != "" || o.count != "" {
+		return repeated(o, r, paths, v)
 	}
 	results := r.RunAll(paths, o.parallel)
 	v.mask, v.parts = r.Mask, o.parts
@@ -409,4 +413,101 @@ func reset(o options, _ io.Reader, v *view) error {
 	}
 	v.linef("session %s cleared", sessionName(o))
 	return nil
+}
+
+// mostPages stops a --follow that never runs out of pages.
+const mostPages = 100
+
+// repeated runs the last request named more than once: until a check holds, or once for each page. The
+// requests named before it run once, first.
+func repeated(o options, r *runner.Runner, paths []string, v *view) error {
+	for _, c := range o.where {
+		if !runner.PlainCondition(c) {
+			return model.Problemf(model.Usage, "--where can compare a field with eq, neq, gt, gte, lt or lte, got %q", c.Expression+" "+c.Operator+" "+c.Value).
+				WithFix("For anything else, write a program: gru eval")
+		}
+	}
+	variable, from, isPair := strings.Cut(o.follow, "=")
+	if o.follow != "" && !isPair {
+		return model.Problemf(model.Usage, "--follow needs variable=place, got %q", o.follow).WithFix("Example: --follow page=res.body.next")
+	}
+	last := paths[len(paths)-1]
+	results := r.RunAll(paths[:len(paths)-1], o.parallel)
+	var notes []string
+	var pages []runner.Result
+	started := time.Now()
+	switch {
+	case o.until != nil:
+		limit := o.limit
+		if !o.limitSet {
+			limit = 2 * time.Minute
+		}
+		res, tries := r.Until(last, *o.until, o.every, limit)
+		pages = []runner.Result{res}
+		note := fmt.Sprintf("tried %d times over %s", tries, time.Since(started).Round(100*time.Millisecond))
+		if !res.Exchange.Passed() {
+			note = fmt.Sprintf("still not true after %d tries in %s: %s %s %s", tries, time.Since(started).Round(100*time.Millisecond), o.until.Expression, o.until.Operator, o.until.Value)
+		}
+		notes = append(notes, note)
+	case o.follow != "":
+		var problem *model.Problem
+		if pages, problem = r.Follow(last, variable, from, mostPages); problem != nil {
+			return problem
+		}
+		notes = append(notes, fmt.Sprintf("%d pages, r%d to r%d", len(pages), pages[0].Exchange.ID, pages[len(pages)-1].Exchange.ID))
+	default:
+		pages = []runner.Result{r.Run(last)}
+	}
+	results = append(results, pages...)
+	v.mask, v.parts = r.Mask, o.parts
+	v.saved(r)
+
+	quiet := false
+	if o.count != "" {
+		note, problem := counted(o, pages)
+		if problem != nil {
+			return problem
+		}
+		notes = append(notes, note)
+		// A count is the answer, so pages that all went through are not printed one by one.
+		quiet = !slices.ContainsFunc(results, func(res runner.Result) bool { return class(res) != 0 })
+	}
+	var err error
+	if !quiet {
+		err = v.results(results, r)
+	}
+	for _, note := range notes {
+		v.line(note)
+	}
+	return err
+}
+
+// counted counts the items of a list across pages, and how many meet the conditions.
+func counted(o options, pages []runner.Result) (string, *model.Problem) {
+	total, matching := 0, 0
+	for _, page := range pages {
+		raw, err := part(page.Body, o.count, page.Exchange.ID)
+		var items []json.RawMessage
+		if err != nil || json.Unmarshal(raw, &items) != nil {
+			return "", model.Problemf(model.Usage, "--count needs a list, and %q in r%d is not one", o.count, page.Exchange.ID)
+		}
+		total += len(items)
+		for _, item := range items {
+			matches, decided := runner.Matches(item, o.where)
+			if !decided {
+				return "", model.Problemf(model.Usage, "a --where condition met a value it cannot compare in r%d", page.Exchange.ID).WithFix("Write a program for this: gru eval")
+			}
+			if matches {
+				matching++
+			}
+		}
+	}
+	if len(o.where) == 0 {
+		return fmt.Sprintf("%d items", total), nil
+	}
+	var conditions []string
+	for _, c := range o.where {
+		conditions = append(conditions, strings.TrimSpace(c.Expression+" "+c.Operator+" "+c.Value))
+	}
+	return fmt.Sprintf("%d of %d items match: %s", matching, total, strings.Join(conditions, ", ")), nil
 }
